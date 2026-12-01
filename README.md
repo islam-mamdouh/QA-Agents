@@ -5,7 +5,8 @@ A multi-agent manual-testing workflow that works for any business or product. On
 
 1. you paste the user story text into a file (no integration with Jira, Azure DevOps or any tracker);
 2. the agents analyse the story, write a test plan and test cases in an Excel file you enter or
-   import into your test management tool;
+   import into your test management tool, then pick the cases worth automating and write them
+   as Gherkin (Given / When / Then) automation scenarios;
 3. you run the cases manually and record the results;
 4. the agents produce the POT (proof of testing), bug reports ready to paste into your tracker,
    a one-page UAT / review meeting summary and a quality report.
@@ -22,7 +23,9 @@ Orchestrator ──► Story analysis (Opus) ⇄ Reviewer (Sonnet)  flow steps, 
             │                                               risk, regression areas, gaps for the BA/dev
             ──► Test plan (Opus)      ⇄ Reviewer (Sonnet)    flow order, systems, entry/exit criteria
             ──► Test cases (Opus)     ⇄ Reviewer (Sonnet)    per batch of requirements + regression
-            ──► test_cases.xlsx  story_analysis.md  requirement_gaps.csv  results.csv
+            ──► Automation (Opus)     ⇄ Reviewer (Sonnet)    automate or keep manual, layer, Gherkin
+            ──► test_cases.xlsx  automation_scenarios.feature  story_analysis.md
+                requirement_gaps.csv  results.csv
             ── PAUSE: send gaps to the BA/dev, run the cases, fill results.csv ──
             ──► Report rows (Opus) ──► UAT summary (Opus)
             ──► pot.xlsx  bug_reports.md  uat_summary.md  quality.md
@@ -78,7 +81,7 @@ workspace/
 
 | Command | What it does |
 |---------|--------------|
-| `python3 run.py design --story US-1234` | New run for `stories/US-1234.md`: story analysis, test plan, test cases |
+| `python3 run.py design --story US-1234` | New run for `stories/US-1234.md`: story analysis, test plan, test cases, automation scenarios |
 | `python3 run.py design --story US-1234 --file path/to/story.md` | Same, reading the story from another file |
 | `python3 run.py report --story US-1234` | Reads your `results.csv` and writes POT, bug reports, UAT summary, quality report |
 | `python3 run.py resume --story US-1234` | Continues a stopped or failed run from its last checkpoint |
@@ -92,7 +95,12 @@ the latest run is used. `--results <file>` reads results from another CSV.
 - `test_cases.xlsx` - sheet **Test Cases** has the usual test-case fields: Test ID, Summary, Module,
   System, Preconditions, Test Steps, Test Data, Expected Result (with UI / API / DB checks), Type
   (positive / negative / boundary), Priority. Enter or import them into your test management tool.
-  Other sheets: Traceability, Gaps for BA-Dev, Exploratory Charters.
+  Other sheets: Traceability, Gaps for BA-Dev, Exploratory Charters, and **Automation** (one row per
+  case: automate yes/no, layer api/ui/db/mixed, automation priority, reason, Gherkin scenario).
+- `automation_scenarios.feature` - every case chosen for automation as a Gherkin scenario, tagged
+  with its test case ID, layer and priority (data-driven cases become a Scenario Outline with
+  Examples). Cases kept manual are listed at the end with the reason. Implement the steps in any
+  framework (Cucumber, Behave, Playwright, Selenium, REST Assured...).
 - `story_analysis.md` - flow steps and systems touched, requirements with risk, regression areas,
   gaps, exploratory charters, test data. `test_plan.md` - the plan.
 - `requirement_gaps.csv` - send the gaps to the BA/dev team, then record each answer and set
@@ -145,8 +153,8 @@ Pareto by module and root cause, escaped defects and an automatic process audit.
 
 ```
 workspace/runs/<YYYYMMDD-HHMMSS>-<STORY-ID>/
-  story_analysis.md  test_plan.md  test_cases.xlsx  requirement_gaps.csv  results.csv
-  pot.xlsx  bug_reports.md  uat_summary.md  quality.md
+  story_analysis.md  test_plan.md  test_cases.xlsx  automation_scenarios.feature
+  requirement_gaps.csv  results.csv  pot.xlsx  bug_reports.md  uat_summary.md  quality.md
   incidents.md      retries, fire-backs, review limits, failures
   state.json        checkpoint: step status, review round, token usage per model
   artifacts/        JSON output of every step
@@ -182,12 +190,13 @@ workspace/runs/<YYYYMMDD-HHMMSS>-<STORY-ID>/
 |-----------|------|
 | The product under test | `workspace/config.md` (`project_context`) and `workspace/knowledge/*.md` |
 | What an agent does | `prompts/<agent>.md` |
+| How cases are chosen for automation and written in Gherkin | `prompts/automation_scenarios.md` |
 | Rules every agent follows | `prompts/project_rules.md` |
 | What a reviewer checks | `prompts/review_<stage>.md` (shared rules: `reviewer_base.md`) |
 | Models, batch sizes, rounds, retries | `workspace/config.md` |
 | Step order / flow and validators | `qa_flow/orchestrator.py` |
 | Excel columns and style | `qa_flow/excel.py` |
-| Markdown outputs (analysis, bug reports, UAT summary) | `qa_flow/render.py` |
+| Markdown and Gherkin outputs (analysis, bug reports, UAT summary, .feature) | `qa_flow/render.py` |
 | Results columns, root causes, bug statuses | `qa_flow/results.py` |
 | KPIs and Pareto | `qa_flow/quality.py` |
 | Traceability matrix and gaps | `qa_flow/traceability.py` |
@@ -203,6 +212,6 @@ If you change a prompt's JSON output format, update the matching `check_*` valid
 python3 -m unittest discover -s tests -t .
 ```
 
-Covers configuration, story intake, results checks, risk, KPIs, Pareto, traceability, Excel output,
+Covers configuration, story intake, automation scenarios (validator and Gherkin), results checks, risk, KPIs, Pareto, traceability, Excel output,
 monthly report, Claude Code calls (mocked) and a full user-story design-to-report run with fake
 agents. No network, Claude login or tracker access is needed.

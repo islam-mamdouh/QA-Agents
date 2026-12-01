@@ -27,6 +27,8 @@ The product under test is described in `workspace/config.md` (`project_context`)
 - After a failure: read `workspace/runs/<id>/incidents.md` and `last_error.txt`, explain the cause,
   fix it if it is in config or code, then run `python3 run.py resume --run <id>`.
   Never delete a run folder or `state.json` to "fix" a run: that throws away paid work.
+- `design` also writes `automation_scenarios.feature` (Gherkin for the cases worth automating) and
+  an Automation sheet in `test_cases.xlsx`.
 - After `design` finishes, stop and tell the user to: send the gaps in `requirement_gaps.csv` to the
   BA/dev team, enter `test_cases.xlsx` into the test management tool, run the cases and fill
   `results.csv` (evidence for every executed case; actual_result, bug_id and root_cause for every Fail).

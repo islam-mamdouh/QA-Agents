@@ -17,6 +17,7 @@ FLOW_DEFAULTS = {
     "max_fire_back": 2,
     "api_retries": 4,
     "cases_batch_size": 4,       # story requirements per test-case-writing call
+    "automation_batch_size": 15, # test cases per automation-scenario call
     "report_batch_size": 40,
     "runs_dir": "runs",
     "strict_results": True,

@@ -32,6 +32,7 @@ flow:
   max_fire_back: 2            # times an agent is asked to fix an unusable reply
   api_retries: 4              # retries for temporary Claude Code errors
   cases_batch_size: 4         # story requirements per test-case-writing call
+  automation_batch_size: 15   # test cases per automation-scenario call
   report_batch_size: 40       # result rows per report call
   runs_dir: runs
   strict_results: true        # error-proofing: executed cases need evidence; Fail needs actual_result, bug_id, root_cause

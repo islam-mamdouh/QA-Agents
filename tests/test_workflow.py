@@ -42,6 +42,20 @@ def fake_write(self, role, task, step, previous=None, issues=None, validate=None
                                "expected_result": "UI: saved\nDB: status accepted", "type": s["type"],
                                "priority": s["priority"]}
                               for r in task["requirements"] for s in r["scenarios"]]}
+    elif role == "automation_scenarios":
+        out = {"decisions": []}
+        for c in task["test_cases"]:
+            if "empty dates" in c["summary"]:
+                out["decisions"].append({"test_id": c["id"], "automate": "no", "reason": "Needs a visual check"})
+            else:
+                out["decisions"].append({
+                    "test_id": c["id"], "automate": "yes", "reason": "Stable regression flow", "layer": "api",
+                    "priority": "high", "scenario": {
+                        "name": f"Leave request {c['summary']}", "tags": ["Leave module", "regression"],
+                        "steps": ["Given an employee with \"<balance>\" days of leave balance",
+                                  "When the employee submits a leave request for \"<days>\" days",
+                                  "Then the request is \"<result>\""],
+                        "examples": {"headers": ["balance", "days", "result"], "rows": [["10", "10", "accepted"]]}}})
     elif role == "report_rows":
         out = {"rows": [{"id": r["id"], "actual_result": r.get("actual_result", ""),
                          "defect_title": "[Leave] Request accepted above balance" if r["status"] == "Fail" else "",
@@ -77,7 +91,20 @@ class WorkflowTest(unittest.TestCase):
             self.assertIn("high (20 = 5x4)", analysis)
             self.assertIn("Do weekends count as leave days?", analysis)
             wb = load_workbook(store.dir / "test_cases.xlsx")
-            self.assertEqual(wb.sheetnames, ["Test Cases", "Traceability", "Gaps for BA-Dev", "Exploratory Charters"])
+            self.assertEqual(wb.sheetnames, ["Test Cases", "Traceability", "Gaps for BA-Dev", "Exploratory Charters",
+                                             "Automation"])
+            auto = wb["Automation"]
+            self.assertEqual([c.value for c in auto[1]][:4], ["Test ID", "Summary", "Automate", "Layer"])
+            self.assertEqual(auto.max_row - 1, 4)
+            self.assertEqual(sorted(auto.cell(r, 3).value for r in range(2, 6)), ["no", "yes", "yes", "yes"])
+            feature = (store.dir / "automation_scenarios.feature").read_text()
+            self.assertIn("Feature: US-1234 Leave request with balance check\n", feature)
+            self.assertIn("@US-1234-TC-001 @api @high @Leave_module @regression", feature)
+            self.assertIn("Scenario Outline: Leave request R1 valid dates", feature)
+            self.assertIn("| balance | days | result |", feature)
+            self.assertIn("# Kept manual:", feature)
+            self.assertIn("Needs a visual check", feature)
+            self.assertEqual(feature.count("Scenario Outline:"), 3)
             ws = wb["Test Cases"]
             self.assertEqual(ws["A2"].value, "US-1234-TC-001")
             self.assertEqual(ws.max_row - 1, 4)  # 3 requirement scenarios + 1 regression area

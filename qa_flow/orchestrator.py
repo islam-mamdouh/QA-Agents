@@ -3,8 +3,9 @@ and the checkpoints.
 
 Design phase (`python3 run.py design --story STORY-ID`):
   01 story intake (your pasted story text, no tracker access) -> 02 story analysis (+review)
-  -> 03 test plan (+review) -> 04 test cases (+review)
-  -> test_cases.xlsx (standard test-case fields), story_analysis.md, requirement gaps, results.csv; then pauses.
+  -> 03 test plan (+review) -> 04 test cases (+review) -> 04 automation scenarios (+review)
+  -> test_cases.xlsx (standard test-case fields + Automation sheet), automation_scenarios.feature (Gherkin),
+  story_analysis.md, requirement gaps, results.csv; then pauses.
 Report phase (`python3 run.py report`), after you ran the cases and filled results.csv:
   05 report rows -> 06 UAT summary
   -> pot.xlsx (proof of testing), bug_reports.md (ready to paste into your tracker), uat_summary.md, quality.md.
@@ -18,7 +19,7 @@ from pathlib import Path
 
 from . import render
 from .agents import Agents
-from .excel import POT_COLUMNS, TEST_CASE_COLUMNS, simple_columns, rows_from_lists, test_case_row, write_workbook
+from .excel import AUTOMATION_COLUMNS, POT_COLUMNS, TEST_CASE_COLUMNS, automation_row, simple_columns, rows_from_lists, test_case_row, write_workbook
 from .intake import story_path, read_story
 from .llm import LLM
 from .quality import compute_quality
@@ -29,6 +30,8 @@ from .traceability import (GAP_SHEET_COLUMNS, MATRIX_COLUMNS, build_matrix, coll
 
 CASE_TYPES = ("positive", "negative", "boundary")
 PRIORITIES = ("high", "medium", "low")
+LAYERS = ("api", "ui", "db", "mixed")
+GHERKIN_KEYWORDS = ("Given", "When", "Then", "And", "But")
 REGRESSION = "REG"   # pseudo requirement that holds the regression test cases of impacted areas
 
 
@@ -95,6 +98,39 @@ def check_cases(ids: list):
                 raise ValueError(f"case '{name}' needs 'steps' as a non-empty list of actions")
             if case.get("type") not in CASE_TYPES or case.get("priority") not in PRIORITIES:
                 raise ValueError(f"case '{name}': type must be {'/'.join(CASE_TYPES)} and priority {'/'.join(PRIORITIES)}")
+    return validate
+
+
+def check_automation(ids: list):
+    """Validator for the automation agent: one decision per test case, valid Gherkin for automated ones."""
+    def validate(data: dict) -> None:
+        check_keys("decisions", "test_id", ids)(data)
+        for d in data["decisions"]:
+            name = d.get("test_id", "?")
+            if d.get("automate") not in ("yes", "no") or not d.get("reason"):
+                raise ValueError(f"decision '{name}' needs 'automate' (yes|no) and 'reason'")
+            if d["automate"] == "no":
+                continue
+            if d.get("layer") not in LAYERS or d.get("priority") not in PRIORITIES:
+                raise ValueError(f"decision '{name}': layer must be {'/'.join(LAYERS)} and priority {'/'.join(PRIORITIES)}")
+            sc = d.get("scenario")
+            if not isinstance(sc, dict) or not sc.get("name"):
+                raise ValueError(f"decision '{name}' needs a 'scenario' with a 'name'")
+            steps = sc.get("steps")
+            if not isinstance(steps, list) or not steps or not all(isinstance(x, str) and x for x in steps):
+                raise ValueError(f"scenario of '{name}' needs 'steps' as a non-empty list of Gherkin lines")
+            first_words = [x.split(maxsplit=1)[0] for x in steps]
+            bad = [x for x in steps if x.split(maxsplit=1)[0] not in GHERKIN_KEYWORDS]
+            if bad:
+                raise ValueError(f"scenario of '{name}': every step must start with {'/'.join(GHERKIN_KEYWORDS)} ({bad[0]!r})")
+            for keyword in ("Given", "When", "Then"):
+                if keyword not in first_words:
+                    raise ValueError(f"scenario of '{name}' needs at least one '{keyword}' step")
+            ex = sc.get("examples")
+            if ex:
+                headers, rows = ex.get("headers"), ex.get("rows")
+                if not headers or not isinstance(rows, list) or not rows or any(len(r) != len(headers) for r in rows):
+                    raise ValueError(f"scenario of '{name}': 'examples' needs headers and rows of the same length")
     return validate
 
 
@@ -190,6 +226,7 @@ class Orchestrator:
         requirements = requirements_with_regression(analysis)
         plan = self._plan(story, analysis, requirements)
         cases = self._cases(story, plan, requirements)
+        automation = self._automation(story, cases)
 
         gaps = write_gaps(self.store.dir / "requirement_gaps.csv", collect_gaps(story["id"], analysis.get("questions", [])))
         matrix = build_matrix(requirements, cases, gaps=gaps)
@@ -202,14 +239,19 @@ class Orchestrator:
             ("Gaps for BA-Dev", GAP_SHEET_COLUMNS, gaps, None),
             ("Exploratory Charters", simple_columns(["Charter"], 100),
              rows_from_lists([[c] for c in analysis.get("exploratory_charters", [])]), None),
+            ("Automation", AUTOMATION_COLUMNS, [automation_row(c, automation[c["id"]]) for c in cases], None),
         ])
-        if self._notes("04_cases"):
-            self.store.write_text("reviewer_notes.md", render.notes_md(self._notes("04_cases")))
+        self.store.write_text("automation_scenarios.feature", render.feature_file(story, cases, automation))
+        notes = self._notes("04_cases") + self._notes("04_automation")
+        if notes:
+            self.store.write_text("reviewer_notes.md", render.notes_md(notes))
         write_template(self.store.dir / "results.csv", cases)  # never overwrites a file you already started
         self.store.set(status="waiting_for_results", current_step=None)
         d = self.store.dir
-        print(f"\nDone: {len(cases)} test cases, {len(gaps)} gaps for the BA/dev team."
+        automated = sum(1 for a in automation.values() if a["automate"] == "yes")
+        print(f"\nDone: {len(cases)} test cases ({automated} to automate), {len(gaps)} gaps for the BA/dev team."
               f"\n  Test cases (enter into tracker): {d / 'test_cases.xlsx'}"
+              f"\n  Automation scenarios (Gherkin): {d / 'automation_scenarios.feature'}"
               f"\n  Story analysis and gaps:         {d / 'story_analysis.md'}  (answers go in requirement_gaps.csv)"
               f"\n  Fill in after testing:        {d / 'results.csv'}"
               f"\n  Then run:                     python3 run.py report --run {d.name}")
@@ -250,6 +292,21 @@ class Orchestrator:
         self.store.save("test_cases", cases)
         self.store.save("requirements", requirements)
         return cases
+
+    def _automation(self, story: dict, cases: list) -> dict:
+        """Automation analyst decides per case: automate (with a Gherkin scenario) or keep manual."""
+        fields = ("id", "summary", "module", "system", "preconditions", "steps", "test_data",
+                  "expected_result", "type", "priority")
+        decisions = {}
+        for i, batch in enumerate(chunk(cases, self.flow["automation_batch_size"]), 1):
+            task = {"story": {"id": story["id"], "title": story["title"]},
+                    "test_cases": [{k: c[k] for k in fields if c.get(k)} for c in batch]}
+            ids = [c["id"] for c in batch]
+            result = self._reviewed(f"04_automation_b{i:02d}", "automation_scenarios", "automation", task,
+                                    check_automation(ids))
+            decisions.update({d["test_id"]: d for d in result["decisions"] if d.get("test_id") in ids})
+        self.store.save("automation", decisions)
+        return decisions
 
     # ---- report phase ------------------------------------------------------
     def report(self, results_path: str | None = None) -> None:
