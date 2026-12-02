@@ -29,6 +29,8 @@ test_environment: QA environment
 
 flow:
   max_review_rounds: 3        # reviewer loop exit: no major issues, or this many rounds
+  on_review_limit: stop       # major issues still open after the last round: stop = wait for
+                              # `run.py approve` or `run.py resume`; continue = use the latest draft
   max_fire_back: 2            # times an agent is asked to fix an unusable reply
   api_retries: 4              # retries for temporary Claude Code errors
   cases_batch_size: 4         # story requirements per test-case-writing call

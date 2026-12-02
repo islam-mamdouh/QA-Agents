@@ -27,6 +27,9 @@ The product under test is described in `workspace/config.md` (`project_context`)
 - After a failure: read `workspace/runs/<id>/incidents.md` and `last_error.txt`, explain the cause,
   fix it if it is in config or code, then run `python3 run.py resume --run <id>`.
   Never delete a run folder or `state.json` to "fix" a run: that throws away paid work.
+- If a run pauses with `approval_needed.md`, show the user the open issues and let them decide:
+  `python3 run.py approve --run <id>` (accept the latest draft) or `python3 run.py resume --run <id>`
+  (more review rounds). Never approve on the user's behalf.
 - `design` also writes `automation_scenarios.feature` (Gherkin for the cases worth automating) and
   an Automation sheet in `test_cases.xlsx`.
 - After `design` finishes, stop and tell the user to: send the gaps in `requirement_gaps.csv` to the

@@ -28,6 +28,6 @@ def base_cfg(runs_dir: Path | None = None) -> dict:
         "test_environment": "QA environment",
         "project_context": "test product",
         "knowledge": "",
-        "flow": {"max_review_rounds": 2, "max_fire_back": 1, "api_retries": 1, "cases_batch_size": 5, "automation_batch_size": 3,
+        "flow": {"max_review_rounds": 2, "on_review_limit": "stop", "max_fire_back": 1, "api_retries": 1, "cases_batch_size": 5, "automation_batch_size": 3,
                  "report_batch_size": 40, "runs_dir": str(runs_dir or temp_dir()), "strict_results": True},
     }
