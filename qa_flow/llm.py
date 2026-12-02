@@ -2,7 +2,9 @@
 
 Every agent call runs `claude -p` in headless mode:
   - your agent prompt replaces Claude Code's default system prompt (--system-prompt)
-  - all tools, MCP servers and settings are switched off: the agent only reads and writes text
+  - by default all tools, MCP servers and settings are switched off: the agent only reads and writes text
+  - an agent that must look at or change files gets a Toolset: the tools it may use, the folder it
+    works in and the commands it may run (see read_only / code_writer)
   - the input is sent on stdin, the reply comes back as JSON (--output-format json)
 On top of that: retries, JSON parsing and fire-back.
 """
@@ -12,6 +14,43 @@ import re
 import subprocess
 
 from .retry import RetryableError, retry
+
+
+class Toolset:
+    """What an agent may do besides reading and writing text, and where.
+
+    tools      built-in Claude Code tools the agent can see (Read, Grep, Glob, Write, Edit, Bash)
+    allowed    permission rules that run without asking, e.g. "Bash(npx playwright test:*)";
+               anything not allowed is refused, because nobody is there to approve it
+    cwd        the folder the agent works in (the project under test)
+    max_turns  limit on tool-use turns in one call, so a stuck agent cannot loop forever
+    """
+
+    def __init__(self, cwd, tools, allowed=None, max_turns: int = 30, mcp_config=None):
+        self.cwd = str(cwd)
+        self.tools = list(tools)
+        self.allowed = list(allowed if allowed is not None else tools)
+        self.max_turns = int(max_turns)
+        self.mcp_config = str(mcp_config) if mcp_config else None
+
+    def args(self) -> list:
+        out = ["--tools", ",".join(self.tools),
+               "--max-turns", str(self.max_turns)]
+        if self.mcp_config:
+            out += ["--mcp-config", self.mcp_config]
+        return out + ["--allowedTools", *self.allowed]   # variadic: keep it last
+
+
+def read_only(cwd, max_turns: int = 30) -> Toolset:
+    """Look at a project: read, search and list files. Nothing can be changed or run."""
+    return Toolset(cwd, ["Read", "Grep", "Glob"], max_turns=max_turns)
+
+
+def code_writer(cwd, commands: list, max_turns: int = 40) -> Toolset:
+    """Write code in a project and run only the given commands (e.g. "npx playwright test")."""
+    return Toolset(cwd, ["Read", "Grep", "Glob", "Write", "Edit", "Bash"],
+                   ["Read", "Grep", "Glob", "Write", "Edit", *[f"Bash({c}:*)" for c in commands]],
+                   max_turns=max_turns)
 
 
 class AgentOutputError(Exception):
@@ -52,18 +91,18 @@ class LLM:
         self.fire_back = cfg["flow"]["max_fire_back"]
         self.store = store
 
-    def _call(self, model: str, system: str, prompt: str) -> str:
+    def _call(self, model: str, system: str, prompt: str, toolset: Toolset | None = None) -> str:
         cmd = [self.command, "-p",
                "--model", model,
                "--system-prompt", system,
                "--output-format", "json",
-               "--tools", "",                  # no tools: pure text in, text out
-               "--strict-mcp-config",          # no MCP servers
+               "--strict-mcp-config",          # only the MCP servers a toolset names
                "--setting-sources", "",        # ignore user/project settings, hooks, CLAUDE.md
                "--no-session-persistence"]     # do not save these calls as sessions
+        cmd += toolset.args() if toolset else ["--tools", ""]   # no toolset: pure text in, text out
         try:
-            proc = subprocess.run(cmd, input=prompt, capture_output=True, text=True,
-                                  encoding="utf-8", timeout=self.timeout, env=self.env)
+            proc = subprocess.run(cmd, input=prompt, capture_output=True, text=True, encoding="utf-8",
+                                  timeout=self.timeout, env=self.env, cwd=toolset.cwd if toolset else None)
         except FileNotFoundError:
             raise ClaudeCodeError(f"'{self.command}' not found. Install Claude Code or set claude_code.command in the project's config.md")
         except subprocess.TimeoutExpired:
@@ -76,6 +115,9 @@ class LLM:
 
         if out.get("usage"):
             self.store.add_usage(model, out["usage"], out.get("total_cost_usd", 0))
+        if out.get("subtype") == "error_max_turns":
+            raise AgentOutputError(f"The agent used all {toolset.max_turns if toolset else '?'} tool turns "
+                                   "without finishing. Make the task smaller or raise the turn limit, then resume.")
         if out.get("is_error"):
             message, status = str(out.get("result", "")), out.get("api_error_status")
             low = message.lower()
@@ -89,7 +131,8 @@ class LLM:
                                    "or raise models.max_tokens, then resume.")
         return out.get("result", "")
 
-    def ask_json(self, model: str, system: str, user: str, step: str, validate=None) -> dict:
+    def ask_json(self, model: str, system: str, user: str, step: str, validate=None,
+                 toolset: Toolset | None = None) -> dict:
         """Send one request and return the parsed JSON reply.
 
         Fire-back: if the reply is not valid JSON or fails `validate`, the agent gets the task
@@ -97,7 +140,7 @@ class LLM:
         """
         prompt = user
         for attempt in range(self.fire_back + 1):
-            text = retry(lambda: self._call(model, system, prompt),
+            text = retry(lambda: self._call(model, system, prompt, toolset),
                          step=step, incidents=self.store.incidents, attempts=self.retries)
             try:
                 data = parse_json(text)

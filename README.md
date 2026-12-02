@@ -188,7 +188,10 @@ workspace/runs/<YYYYMMDD-HHMMSS>-<STORY-ID>/
   full analysis; test cases are written per batch of requirements).
 - A revision gets the input + its last output + reviewer issues, not the whole history.
 - Each agent call runs `claude -p` with the agent's own system prompt and no tools, MCP servers,
-  settings or CLAUDE.md. Repeated system prompts are cached by Claude Code.
+  settings or CLAUDE.md. A step that must look at or change project files gets a **toolset**
+  (`qa_flow/llm.py`): only the tools it needs, a working folder and an allow-list of commands
+  (`read_only` = Read/Grep/Glob; `code_writer` = also Write/Edit and the listed commands), plus a
+  turn limit. Anything not allowed is refused, so no free shell access. Repeated system prompts are cached by Claude Code.
 - Only failed, blocked or annotated result rows go to the report agent.
 
 ## Editing

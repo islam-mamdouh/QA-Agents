@@ -52,7 +52,8 @@ class Agents:
             parts.append("## System knowledge\n" + self.knowledge)
         return "\n\n".join(parts)
 
-    def write(self, role: str, task_input, step: str, previous=None, issues=None, validate=None) -> dict:
+    def write(self, role: str, task_input, step: str, previous=None, issues=None, validate=None,
+              toolset=None) -> dict:
         """Main agent produces an output, or revises its previous output using reviewer issues.
 
         A revision gets only: the input, its last output and the issues. Not the whole
@@ -64,12 +65,12 @@ class Agents:
                         + "\n\n## Reviewer issues to fix\n" + format_issues(issues or [])
                         + "\n\nFix every major issue and the minor ones that make sense. "
                           "Return the complete corrected JSON.")
-        return self.llm.ask_json(self.main_model, self._system(role), message, step, validate)
+        return self.llm.ask_json(self.main_model, self._system(role), message, step, validate, toolset)
 
-    def review(self, stage: str, task_input, draft, step: str, previous_issues=None) -> dict:
+    def review(self, stage: str, task_input, draft, step: str, previous_issues=None, toolset=None) -> dict:
         message = ("## Source given to the author\n" + to_json(task_input)
                    + "\n\n## Output to review\n" + to_json(draft))
         if previous_issues:
             message += "\n\n## Previously raised issues\n" + format_issues(previous_issues)
         system = self._system("reviewer_base", f"review_{stage}")
-        return self.llm.ask_json(self.reviewer_model, system, message, step, validate_review)
+        return self.llm.ask_json(self.reviewer_model, system, message, step, validate_review, toolset)
