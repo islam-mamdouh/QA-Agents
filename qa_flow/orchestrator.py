@@ -470,11 +470,11 @@ class Orchestrator:
         learn = self.cfg["learn"]
         knowledge = Path(self.cfg["inputs"]["knowledge_dir"])
         sources = [(str(d), "application") for d in learn["app_dirs"]]
-        if learn["include_automation_project"] and self.cfg["automation"].get("project_dir"):
-            sources.append((self.cfg["automation"]["project_dir"], "automation"))
+        if learn["include_automation_project"]:
+            sources += [(p["project_dir"], "automation") for p in self.cfg["automation"]["projects"].values()]
         if not sources and not learn["api_specs"]:
             raise WorkflowError("Nothing to learn from: set learn.api_specs, learn.app_dirs and/or "
-                                "automation.project_dir in config.md.")
+                                "automation.projects in config.md.")
         self.store.set(phase="learn", status="running")
 
         if learn["api_specs"]:
@@ -516,60 +516,92 @@ class Orchestrator:
         return path
 
     # ---- automation phase -----------------------------------------------------
-    def automate(self) -> None:
-        """Write automation code for the cases chosen in design, in your automation project.
+    def automate(self, only: str | None = None) -> None:
+        """Write automation code for the cases chosen in design, in your automation projects.
 
-        The agent works on its own git branch, in batches. Each batch: the agent writes the code
-        (it may read the project, write test files and run the build and test commands), the
-        orchestrator runs the fixed checks (check_scripts), the reviewer reads the changes, and
-        the approved batch is committed.
+        Every chosen case goes to the project that takes its layer (automation.projects: for
+        example ui -> the Selenium project, api -> the REST Assured project). `only` limits the
+        run to one project. In each project the agent works on its own git branch, in batches.
+        Each batch: the agent writes the code (it may read the project, write test files and run
+        the build and test commands), the orchestrator runs the fixed checks (check_scripts), the
+        reviewer reads the changes, and the approved batch is committed.
         """
         cases, decisions = self.store.load("test_cases"), self.store.load("automation")
         if cases is None or decisions is None:
             raise WorkflowError("This run has no automation decisions yet. Finish the design phase first (resume).")
         auto = self.cfg["automation"]
-        if not auto.get("project_dir"):
-            raise WorkflowError("Set automation.project_dir in workspace/config.md (your automation project).")
-        fw, project = get_framework(auto["framework"]), auto["project_dir"]
+        projects = auto["projects"]
+        if not projects:
+            raise WorkflowError("Set automation.projects in workspace/config.md (your UI and / or API automation projects).")
+        only = only or self.store.state.get("automate_only")
+        if only and only not in projects:
+            raise WorkflowError(f"No automation project called '{only}'. Projects: {', '.join(projects)}")
         story = self.store.load("01_story")
-        self.store.set(phase="automate", status="running")
-
-        branch = self._step("07_branch", lambda: gitrepo.prepare_branch(
-            project, f"{auto['branch_prefix']}{story['id'].lower()}"))
-        gitrepo.prepare_branch(project, branch)   # on resume: make sure we are still on it
+        self.store.set(phase="automate", status="running", automate_only=only)
 
         chosen = [c for c in cases if decisions.get(c["id"], {}).get("automate") == "yes"]
+        layer_owner = {layer: name for name, p in projects.items() for layer in p["layers"]}
+        routed = {name: [] for name in projects}
+        unrouted = []
+        for c in chosen:
+            layer = decisions[c["id"]].get("layer")
+            if layer in layer_owner:
+                routed[layer_owner[layer]].append(c)
+            else:
+                unrouted.append({"test_id": c["id"], "reason": f"no automation project takes layer '{layer}'"})
         if not chosen:
             print("No test case was chosen for automation in this run.")
+
+        results = []
+        for name, project in projects.items():
+            if only and name != only:
+                continue
+            if not routed[name]:
+                print(f"   {name}: no {'/'.join(project['layers'])} cases to automate")
+                continue
+            results.append(self._automate_project(story, name, project, routed[name], decisions))
+
+        self.store.save("automation_scripts", results)
+        self.store.write_text("automation_report.md", render.automation_report_md(
+            story, results, unrouted, self._notes("07_")))
+        self.store.set(status="automation_done", current_step=None)
+        print("\nDone:")
+        for r in results:
+            tests = sum(len(b["tests"]) for b in r["batches"])
+            bugs = sum(len(b.get("suspected_bugs") or []) for b in r["batches"])
+            print(f"  {r['name']}: {tests} test(s), {bugs} suspected bug(s) on branch '{r['branch']}' in {r['project_dir']}"
+                  f"\n    review: git -C {r['project_dir']} log -p {r['branch']}")
+        if unrouted:
+            print(f"  {len(unrouted)} case(s) have a layer no project takes (see the report).")
+        print(f"  Report: {self.store.dir / 'automation_report.md'}")
+
+    def _automate_project(self, story: dict, name: str, project: dict, cases: list, decisions: dict) -> dict:
+        auto, folder = self.cfg["automation"], project["project_dir"]
+        fw = get_framework(project["framework"])
+        branch = self._step(f"07_{name}_branch", lambda: gitrepo.prepare_branch(
+            folder, f"{auto['branch_prefix']}{story['id'].lower()}"))
+        gitrepo.prepare_branch(folder, branch)   # on resume: make sure we are still on it
+
         fields = ("id", "summary", "preconditions", "steps", "test_data", "expected_result", "api")
-        writer = code_writer(project, list(fw.agent_commands), max_turns=auto["max_turns"])
-        reviewer = read_only(project, max_turns=auto["review_max_turns"])
+        writer = code_writer(folder, list(fw.agent_commands), max_turns=auto["max_turns"])
+        reviewer = read_only(folder, max_turns=auto["review_max_turns"])
         batches = []
-        for i, batch in enumerate(chunk(chosen, auto["batch_size"]), 1):
+        for i, batch in enumerate(chunk(cases, auto["batch_size"]), 1):
             ids = [c["id"] for c in batch]
             task = {"story": {"id": story["id"], "title": story["title"]},
                     "framework": fw.description, "framework_notes": fw.agent_guide,
-                    "base_url": auto.get("base_url", ""),
+                    "base_url": project["base_url"],
                     "editable_folders": list(fw.editable), "commands_you_may_run": list(fw.agent_commands),
                     "test_cases": [{**{k: c[k] for k in fields if c.get(k)},
                                     "layer": decisions[c["id"]].get("layer"),
                                     "scenario": decisions[c["id"]].get("scenario")} for c in batch]}
-            key = f"07_scripts_b{i:02d}"
+            key = f"07_{name}_scripts_b{i:02d}"
             result = self._reviewed(key, "automation_scripts", "scripts", task,
-                                    check_scripts(fw, project, ids, auto["command_timeout"]),
+                                    check_scripts(fw, folder, ids, auto["command_timeout"]),
                                     writer_tools=writer, reviewer_tools=reviewer)
-            self._step(f"{key}_commit", lambda: self._commit(fw, project, story, ids))
+            self._step(f"{key}_commit", lambda: self._commit(fw, folder, story, ids))
             batches.append(result)
-
-        self.store.save("automation_scripts", batches)
-        self.store.write_text("automation_report.md",
-                              render.automation_report_md(story, branch, project, batches, self._notes("07_scripts")))
-        self.store.set(status="automation_done", current_step=None)
-        tests = sum(len(b["tests"]) for b in batches)
-        bugs = sum(len(b.get("suspected_bugs") or []) for b in batches)
-        print(f"\nDone: {tests} automated test(s) on branch '{branch}' in {project}, {bugs} suspected bug(s)."
-              f"\n  Report: {self.store.dir / 'automation_report.md'}"
-              f"\n  Review the code with: git -C {project} log -p {branch}")
+        return {"name": name, "project_dir": folder, "framework": fw.name, "branch": branch, "batches": batches}
 
     @staticmethod
     def _commit(fw, project: str, story: dict, ids: list) -> str:

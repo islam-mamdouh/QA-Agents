@@ -31,9 +31,10 @@ INPUT_DEFAULTS = {
 
 
 AUTOMATION_DEFAULTS = {
-    "project_dir": "",               # your automation project (a git repository)
-    "framework": "selenium-java",    # see qa_flow/frameworks.py
-    "base_url": "",                  # the application under test
+    "projects": {},                  # name -> {project_dir, framework, base_url, layers}; see normalize_projects
+    "project_dir": "",               # short form for one project (older configs)
+    "framework": "selenium-java",    # short form: framework of that one project
+    "base_url": "",                  # the application under test (default for every project)
     "batch_size": 5,                 # test cases per agent call
     "max_turns": 60,                 # tool turns for the writer in one call
     "review_max_turns": 25,          # tool turns for the reviewer in one call
@@ -42,11 +43,45 @@ AUTOMATION_DEFAULTS = {
 }
 
 
+LAYERS = ("ui", "api", "db", "mixed")
+DEFAULT_LAYERS = {"selenium-java": ["ui", "mixed"], "restassured-java": ["api"], "playwright-ts": ["ui", "api", "mixed"]}
+
+
+def normalize_projects(auto: dict, to_path=lambda p: p) -> dict:
+    """automation.projects as {name: {project_dir, framework, base_url, layers}}.
+
+    Each test case chosen for automation has a layer (ui, api, db, mixed) and goes to the one
+    project that takes that layer. The short form (automation.project_dir + framework) becomes
+    one project called "default" that takes every layer its framework can test.
+    """
+    projects = dict(auto.get("projects") or {})
+    if not projects and auto.get("project_dir"):
+        projects = {"default": {"project_dir": auto["project_dir"], "framework": auto.get("framework")}}
+    owner, out = {}, {}
+    for name, p in projects.items():
+        p = dict(p or {})
+        if not p.get("project_dir"):
+            raise ConfigError(f"automation.projects.{name}.project_dir is empty")
+        framework = p.get("framework") or "selenium-java"
+        layers = list(p.get("layers") or DEFAULT_LAYERS.get(framework, list(LAYERS)))
+        wrong = [x for x in layers if x not in LAYERS]
+        if wrong:
+            raise ConfigError(f"automation.projects.{name}.layers: unknown {', '.join(wrong)} (use {', '.join(LAYERS)})")
+        for layer in layers:
+            if layer in owner:
+                raise ConfigError(f"layer '{layer}' is in two automation projects ({owner[layer]} and {name}); "
+                                  "give each layer to one project")
+            owner[layer] = name
+        out[name] = {"project_dir": to_path(p["project_dir"]), "framework": framework,
+                     "base_url": p.get("base_url") or auto.get("base_url", ""), "layers": layers}
+    return out
+
+
 LEARN_DEFAULTS = {
     "app_dirs": [],                      # application source code folders to study (read only)
     "api_specs": [],                     # OpenAPI / Swagger / Postman files or URLs (parsed in Python, no LLM)
     "api_max_chars": 15000,              # size limit of knowledge/api_endpoints.md
-    "include_automation_project": True,  # also study automation.project_dir (conventions for `automate`)
+    "include_automation_project": True,  # also study every automation project (conventions for `automate`)
     "max_turns": 80,                     # tool turns for the learner in one call
     "review_max_turns": 30,
     "max_chars": 12000,                  # profile size limit per folder (it is sent with every agent call)
@@ -119,8 +154,7 @@ def load_config() -> dict:
     for key in ("stories_dir", "knowledge_dir"):
         cfg["inputs"][key] = _in_folder(cfg["inputs"][key])
     cfg["automation"] = {**AUTOMATION_DEFAULTS, **(cfg.get("automation") or {})}
-    if cfg["automation"]["project_dir"]:
-        cfg["automation"]["project_dir"] = _in_folder(cfg["automation"]["project_dir"])
+    cfg["automation"]["projects"] = normalize_projects(cfg["automation"], _in_folder)
     cfg["tracker"] = cfg.get("tracker") or {}
     cfg["learn"] = {**LEARN_DEFAULTS, **(cfg.get("learn") or {})}
     cfg["learn"]["app_dirs"] = [_in_folder(d) for d in cfg["learn"]["app_dirs"] or []]
