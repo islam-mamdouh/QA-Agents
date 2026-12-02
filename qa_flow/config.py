@@ -14,6 +14,7 @@ FOLDER = ROOT / "workspace"   # config.md, stories/, knowledge/, runs/ for the s
 
 FLOW_DEFAULTS = {
     "max_review_rounds": 3,
+    "on_review_limit": "stop",   # stop: wait for your approval | continue: use the latest draft
     "max_fire_back": 2,
     "api_retries": 4,
     "cases_batch_size": 4,       # story requirements per test-case-writing call
@@ -89,6 +90,8 @@ def load_config() -> dict:
     cfg["claude_code"] = {"command": "claude", "timeout_seconds": 900, **(cfg.get("claude_code") or {})}
     cfg["flow"] = {**FLOW_DEFAULTS, **(cfg.get("flow") or {})}
     cfg["flow"]["runs_dir"] = _in_folder(cfg["flow"]["runs_dir"])
+    if cfg["flow"]["on_review_limit"] not in ("stop", "continue"):
+        raise ConfigError("flow.on_review_limit must be 'stop' or 'continue'")
     cfg["inputs"] = {**INPUT_DEFAULTS, **(cfg.get("inputs") or {})}
     for key in ("stories_dir", "knowledge_dir"):
         cfg["inputs"][key] = _in_folder(cfg["inputs"][key])

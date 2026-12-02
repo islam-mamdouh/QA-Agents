@@ -39,6 +39,10 @@ class WorkflowError(Exception):
     pass
 
 
+class ApprovalNeeded(WorkflowError):
+    """A review loop hit its round limit with major issues open and flow.on_review_limit is 'stop'."""
+
+
 def chunk(items: list, size: int) -> list:
     return [items[i:i + size] for i in range(0, len(items), max(1, int(size)))]
 
@@ -166,10 +170,15 @@ class Orchestrator:
         return result
 
     def _reviewed(self, key: str, role: str, stage: str, task_input, validate):
-        """Author (Opus) writes -> reviewer (Sonnet) checks -> author revises ...
+        """Author (Opus) writes -> reviewer (Sonnet) checks -> orchestrator decides.
 
-        Loop exit: no major issues left, or max_review_rounds reached (then an incident is
-        logged and the latest version is used, with open issues kept as reviewer notes).
+        The orchestrator approves a draft only when the validator passed (checked inside
+        agents.write, with fire-back) and the reviewer found no major issues.
+        When max_review_rounds is reached with major issues still open:
+          - flow.on_review_limit = stop (default): the run pauses and waits for you.
+            `run.py approve` accepts the latest draft (open issues become reviewer notes);
+            `run.py resume` gives the author another max_review_rounds rounds.
+          - flow.on_review_limit = continue: the latest draft is used, issues become reviewer notes.
         Saved after every author and reviewer call, so a restart resumes mid-loop.
         """
         if self.store.is_done(key):
@@ -177,7 +186,19 @@ class Orchestrator:
         self.store.set(current_step=key)
         saved = self.store.step(key)
         rnd, phase, issues = saved.get("round", 0), saved.get("phase", "write"), saved.get("issues", [])
+        max_rounds = saved.get("max_rounds", self.flow["max_review_rounds"])
         draft = self.store.load(f"{key}.draft") if phase != "write" else None
+
+        if phase == "waiting_approval":
+            if saved.get("approved_by_user"):
+                phase = "limit"
+                self.store.incidents.log(key, "user_approval", f"{len(self._majors(issues))} major issue(s) open",
+                                         "approved by the user; issues kept as reviewer notes")
+            else:
+                phase, max_rounds = "revise", rnd + self.flow["max_review_rounds"]
+                self.store.incidents.log(key, "user_retry", "resumed without approval",
+                                         f"author gets rounds {rnd + 1}-{max_rounds}")
+            self.store.update_step(key, phase=phase, max_rounds=max_rounds)
 
         while phase not in ("approved", "limit"):
             if phase in ("write", "revise"):
@@ -187,25 +208,44 @@ class Orchestrator:
                                           issues=issues, validate=validate)
                 self.store.save(f"{key}.draft", draft)
                 phase = "review"
-                self.store.update_step(key, status="running", round=rnd, phase=phase)
+                self.store.update_step(key, status="running", round=rnd, phase=phase, max_rounds=max_rounds)
 
             print(f"-> {key}: review round {rnd}")
             review = self.agents.review(stage, task_input, draft, key, previous_issues=issues)
             issues = review["issues"]
-            majors = [i for i in issues if i["severity"] == "major"]
+            majors = self._majors(issues)
             if not majors:
                 phase = "approved"
-            elif rnd >= self.flow["max_review_rounds"]:
+            elif rnd < max_rounds:
+                phase = "revise"
+            elif self.flow["on_review_limit"] == "continue":
                 phase = "limit"
                 self.store.incidents.log(key, "review_limit", f"{len(majors)} major issue(s) open after {rnd} rounds",
                                          "continued with the latest version; issues kept as reviewer notes")
             else:
-                phase = "revise"
+                self.store.update_step(key, phase="waiting_approval", issues=issues, approved_by_user=False)
+                self.store.set(status="waiting_for_approval")
+                self.store.write_text("approval_needed.md", render.approval_md(key, rnd, majors))
+                self.store.incidents.log(key, "review_limit", f"{len(majors)} major issue(s) open after {rnd} rounds",
+                                         "run paused for your decision (approve or resume)")
+                raise ApprovalNeeded(key)
             self.store.update_step(key, phase=phase, issues=issues)
 
         self.store.save(key, draft)
         self.store.update_step(key, status="done")
         return draft
+
+    @staticmethod
+    def _majors(issues: list) -> list:
+        return [i for i in issues if i["severity"] == "major"]
+
+    def approve(self) -> str:
+        """Mark the step that waits for approval as approved by you. Returns its key."""
+        waiting = [k for k, step in self.store.state["steps"].items() if step.get("phase") == "waiting_approval"]
+        if not waiting:
+            raise WorkflowError("No step is waiting for approval in this run.")
+        self.store.update_step(waiting[0], approved_by_user=True)
+        return waiting[0]
 
     def _notes(self, prefix: str) -> list:
         """Major issues left open when a review loop hit its round limit."""

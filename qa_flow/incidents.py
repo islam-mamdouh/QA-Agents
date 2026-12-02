@@ -12,6 +12,8 @@ HEADER = (
 #   retry         - network / rate limit / server error, the call is retried
 #   fire_back     - an agent reply was unusable, the agent was asked to fix it
 #   review_limit  - reviewer still had major issues after the last round
+#   user_approval - you accepted a draft that still had major issues (run.py approve)
+#   user_retry    - you resumed a paused review loop, the author gets more rounds
 #   data          - something odd in the input data (dependency cycle, unknown test id...)
 #   failure       - the run stopped; fix the cause and resume
 

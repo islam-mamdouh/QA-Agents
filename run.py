@@ -7,6 +7,7 @@ workspace/stories/<STORY-ID>.md first; there is no tracker integration.
   python3 run.py check                               test config and the Claude Code login
   python3 run.py design --story STORY-ID [--file F]  story analysis -> test plan -> test cases
   python3 run.py resume [--run ID | --story ID]      continue a stopped run from its last checkpoint
+  python3 run.py approve [--run ID | --story ID]     accept the draft a paused review loop is waiting on, then continue
   python3 run.py report [--run ID | --story ID] [--results FILE]
                                                      results -> POT, bug reports, UAT summary, quality
   python3 run.py status [--run ID | --story ID]      show steps, review rounds, tokens and incidents
@@ -23,7 +24,7 @@ from pathlib import Path
 from qa_flow.config import ConfigError, load_config
 from qa_flow.intake import IntakeError, story_path
 from qa_flow.llm import LLM
-from qa_flow.orchestrator import Orchestrator
+from qa_flow.orchestrator import ApprovalNeeded, Orchestrator, WorkflowError
 from qa_flow.store import RunStore
 
 
@@ -85,7 +86,7 @@ def cmd_monthly(cfg: dict, month: str | None) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=["check", "design", "resume", "report", "status", "monthly"])
+    parser.add_argument("command", choices=["check", "design", "resume", "approve", "report", "status", "monthly"])
     parser.add_argument("--story", help="user story id, e.g. US-1234 (design: required; other commands: its latest run)")
     parser.add_argument("--file", help="design only: story text file; default: workspace/stories/<STORY-ID>.md")
     parser.add_argument("--run", help="run id (folder name in workspace/runs/); default: latest")
@@ -127,13 +128,20 @@ def main() -> int:
 
     print(f"Run {store.dir.name}")
     orchestrator = Orchestrator(cfg, store)
+    if args.command == "approve":
+        try:
+            step = orchestrator.approve()
+        except WorkflowError as error:
+            print(error)
+            return 2
+        print(f"{step} approved. Continuing the run.")
     try:
         if args.command == "design":
             store.set(story_file=args.file)
             orchestrator.design(args.story, args.file)
         elif args.command == "report":
             orchestrator.report(args.results)
-        else:  # resume: continue whatever phase was running
+        else:  # resume / approve: continue whatever phase was running
             if store.state["phase"] == "report":
                 orchestrator.report(store.state.get("results_file"))
             elif store.state["status"] == "waiting_for_results":
@@ -142,6 +150,12 @@ def main() -> int:
             else:
                 orchestrator.design(store.state["story"], store.state.get("story_file"))
         return 0
+    except ApprovalNeeded as waiting:
+        print(f"\nPaused at {waiting}: the reviewer still has major issues after the last review round."
+              f"\n  Read: {store.dir / 'approval_needed.md'}"
+              f"\n  Accept the latest draft:  python3 run.py approve --run {store.dir.name}"
+              f"\n  Give the author more rounds: python3 run.py resume --run {store.dir.name}")
+        return 3
     except KeyboardInterrupt:
         store.set(status="stopped")
         print(f"\nStopped. Continue with: python3 run.py resume --run {store.dir.name}")

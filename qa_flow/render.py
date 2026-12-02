@@ -32,6 +32,21 @@ def notes_md(issues: list) -> str:
     return "# Reviewer notes on the test cases and automation scenarios (not fixed)\n" + _notes(issues)
 
 
+def approval_md(step: str, rounds: int, issues: list) -> str:
+    lines = [f"- {i.get('where', '')}: {i['problem']}" + (f" (suggested fix: {i['fix']})" if i.get("fix") else "")
+             for i in issues]
+    return "\n".join([
+        f"# Approval needed - {step}", "",
+        f"The reviewer still has {len(issues)} major issue(s) after {rounds} round(s).",
+        f"The latest draft is in `artifacts/{step}.draft.json`.", "",
+        "## Open major issues", *lines, "",
+        "## Your decision",
+        "- Accept the latest draft as it is (the issues are kept as reviewer notes):",
+        "  `python3 run.py approve --run <run-id>`",
+        "- Give the author more rounds to fix the issues:",
+        "  `python3 run.py resume --run <run-id>`", ""])
+
+
 def story_analysis_md(story: dict, analysis: dict, requirements: list, gaps: list, notes: list) -> str:
     out = [f"# Story Analysis - {story['id']}: {story['title']}", "",
            "## Summary", analysis.get("summary", ""), "",

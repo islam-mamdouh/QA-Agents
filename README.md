@@ -32,8 +32,13 @@ Orchestrator ──► Story analysis (Opus) ⇄ Reviewer (Sonnet)  flow steps, 
 Monthly: all story runs of the month + escaped defects ──► monthly_report.md + monthly.xlsx
 ```
 
-Review loop exit: the reviewer finds no **major** issues, or `max_review_rounds` is reached
-(then the latest version is used and the open issues are written as "Reviewer notes").
+**Approval gate.** The orchestrator approves a step only when its validator passes (fixed checks
+in code, e.g. every requirement has test cases) **and** the reviewer finds no **major** issues.
+If major issues are still open after `max_review_rounds`, the run pauses (`on_review_limit: stop`,
+the default) and writes `approval_needed.md` with the open issues. You decide:
+`python3 run.py approve` accepts the latest draft (the issues are kept as "Reviewer notes"),
+`python3 run.py resume` gives the author `max_review_rounds` more rounds.
+With `on_review_limit: continue` the latest draft is used without asking.
 
 Quality practices built in: QA before QC (story review and gap log before development finishes),
 risk-based testing, requirements traceability (ISO 9001, plan-do-check-act), error-proofing of
@@ -84,7 +89,8 @@ workspace/
 | `python3 run.py design --story US-1234` | New run for `stories/US-1234.md`: story analysis, test plan, test cases, automation scenarios |
 | `python3 run.py design --story US-1234 --file path/to/story.md` | Same, reading the story from another file |
 | `python3 run.py report --story US-1234` | Reads your `results.csv` and writes POT, bug reports, UAT summary, quality report |
-| `python3 run.py resume --story US-1234` | Continues a stopped or failed run from its last checkpoint |
+| `python3 run.py resume --story US-1234` | Continues a stopped or failed run from its last checkpoint (on a paused review loop: gives the author more rounds) |
+| `python3 run.py approve --story US-1234` | Accepts the draft a paused review loop is waiting on, then continues |
 | `python3 run.py status --story US-1234` | Steps, review rounds, token usage, incident count |
 | `python3 run.py monthly` | Monthly quality report for the current month (`--month 2026-11` for another) |
 
@@ -155,7 +161,8 @@ Pareto by module and root cause, escaped defects and an automatic process audit.
 workspace/runs/<YYYYMMDD-HHMMSS>-<STORY-ID>/
   story_analysis.md  test_plan.md  test_cases.xlsx  automation_scenarios.feature
   requirement_gaps.csv  results.csv  pot.xlsx  bug_reports.md  uat_summary.md  quality.md
-  incidents.md      retries, fire-backs, review limits, failures
+  approval_needed.md  only while a review loop waits for your decision
+  incidents.md      retries, fire-backs, review limits, approvals, failures
   state.json        checkpoint: step status, review round, token usage per model
   artifacts/        JSON output of every step
 ```
