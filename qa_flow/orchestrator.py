@@ -200,6 +200,32 @@ def check_scripts(fw, project_dir: str, ids: list, timeout: int):
     return validate
 
 
+LEARN_LISTS = ("users_and_roles", "modules", "business_rules", "integrations", "statuses", "open_questions")
+
+
+def check_profile(kind: str, max_chars: int):
+    """Validator for the project learner: required sections, facts tied to files, short enough to
+    be sent with every agent call."""
+    def validate(data: dict) -> None:
+        if not data.get("summary"):
+            raise ValueError("'summary' is required")
+        for name in LEARN_LISTS:
+            if not isinstance(data.get(name), list):
+                raise ValueError(f"'{name}' must be a list (it can be empty)")
+        for m in data["modules"]:
+            if not m.get("name") or not m.get("evidence"):
+                raise ValueError("every module needs 'name' and 'evidence' (the files or folders it comes from)")
+        if kind == "automation":
+            auto = data.get("automation")
+            if not isinstance(auto, dict) or not auto.get("conventions") or not auto.get("run_command"):
+                raise ValueError("'automation' needs at least 'conventions' (list) and 'run_command'")
+        size = len(render.profile_section("x", kind, data))
+        if size > max_chars:
+            raise ValueError(f"the profile is {size} characters; the limit is {max_chars}. Keep only what a "
+                             "tester needs, merge small modules and shorten every line.")
+    return validate
+
+
 def requirements_with_regression(analysis: dict) -> list:
     """Story requirements (with calculated risk) plus one pseudo requirement for the regression areas."""
     reqs = [{**r, "risk": {**rate(r["risk_impact"], r["risk_likelihood"]), "reason": r.get("risk_reason", "")}}
@@ -410,6 +436,39 @@ class Orchestrator:
             decisions.update({d["test_id"]: d for d in result["decisions"] if d.get("test_id") in ids})
         self.store.save("automation", decisions)
         return decisions
+
+    # ---- learn: understand the project from its code ---------------------------------
+    def learn(self) -> Path:
+        """Study the application code and the automation project (read only) and write
+        knowledge/project_profile.md, which every agent then reads with every call."""
+        learn = self.cfg["learn"]
+        sources = [(str(d), "application") for d in learn["app_dirs"]]
+        if learn["include_automation_project"] and self.cfg["automation"].get("project_dir"):
+            sources.append((self.cfg["automation"]["project_dir"], "automation"))
+        if not sources:
+            raise WorkflowError("Nothing to learn from: set learn.app_dirs and/or automation.project_dir in config.md.")
+        missing = [d for d, _ in sources if not Path(d).is_dir()]
+        if missing:
+            raise WorkflowError(f"Folder not found: {', '.join(missing)}")
+        self.store.set(phase="learn", status="running")
+
+        sections = []
+        for i, (folder, kind) in enumerate(sources, 1):
+            task = {"kind": kind, "folder": folder,
+                    "what_is_known": self.cfg.get("project_context", "")}
+            tools = read_only(folder, max_turns=learn["max_turns"])
+            profile = self._reviewed(f"00_learn_{i:02d}", "project_learner", "profile", task,
+                                     check_profile(kind, learn["max_chars"]),
+                                     writer_tools=tools, reviewer_tools=read_only(folder, max_turns=learn["review_max_turns"]))
+            sections.append(render.profile_section(folder, kind, profile))
+
+        path = Path(self.cfg["inputs"]["knowledge_dir"]) / "project_profile.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(render.profile_md(sections, self._notes("00_learn")), encoding="utf-8")
+        self.store.set(status="done", current_step=None)
+        print(f"\nDone: {path}\nRead it and correct anything wrong; every agent reads this file with every call."
+              f"\nYour own files in {path.parent} are not touched.")
+        return path
 
     # ---- automation phase -----------------------------------------------------
     def automate(self) -> None:

@@ -10,4 +10,6 @@ under test.
 - Never put passwords, tokens or other credentials here; write "see team chat".
 - These files are git-ignored (only this README is committed), because they often describe
   internal systems. Keep them on your machine only.
+- `project_profile.md` is written by `python3 run.py learn` from the code (read only). Correct it
+  by hand if needed; running `learn` again overwrites it. Your other files are never touched.
 - When you switch to another product, replace these files and the `project_context` in config.md.

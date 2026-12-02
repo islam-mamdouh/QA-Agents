@@ -42,6 +42,15 @@ AUTOMATION_DEFAULTS = {
 }
 
 
+LEARN_DEFAULTS = {
+    "app_dirs": [],                      # application source code folders to study (read only)
+    "include_automation_project": True,  # also study automation.project_dir (conventions for `automate`)
+    "max_turns": 80,                     # tool turns for the learner in one call
+    "review_max_turns": 30,
+    "max_chars": 12000,                  # profile size limit per folder (it is sent with every agent call)
+}
+
+
 class ConfigError(Exception):
     pass
 
@@ -111,6 +120,8 @@ def load_config() -> dict:
     if cfg["automation"]["project_dir"]:
         cfg["automation"]["project_dir"] = _in_folder(cfg["automation"]["project_dir"])
     cfg["tracker"] = cfg.get("tracker") or {}
+    cfg["learn"] = {**LEARN_DEFAULTS, **(cfg.get("learn") or {})}
+    cfg["learn"]["app_dirs"] = [_in_folder(d) for d in cfg["learn"]["app_dirs"] or []]
     cfg["test_environment"] = str(cfg.get("test_environment") or "QA environment").strip()
     cfg["project_context"] = (cfg.get("project_context") or "").strip()
     cfg["knowledge"] = load_knowledge(cfg["inputs"]["knowledge_dir"])
