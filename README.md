@@ -1,36 +1,48 @@
-# QA Agents — manual testing workflow driven by user stories
+# QA Agents — an end-to-end QA team of AI agents
 
-A multi-agent manual-testing workflow that works for any business or product. One run = one
-**user story**:
+A multi-agent QA system that works for any business or product: it learns the project from its
+code, reads user stories from Jira or Azure DevOps, designs the testing, writes and runs real
+automation code in your framework, and produces the reports. Every agent's work is checked by
+fixed rules in code and by a reviewer agent, and the orchestrator approves each step.
 
-1. you paste the user story text into a file, or `fetch` reads it from Jira or Azure DevOps (read only);
-2. the agents analyse the story, write a test plan and test cases in an Excel file you enter or
-   import into your test management tool, then pick the cases worth automating and write them
-   as Gherkin (Given / When / Then) automation scenarios;
-3. you run the cases manually and record the results;
-4. the agents produce the POT (proof of testing), bug reports ready to paste into your tracker,
-   a one-page UAT / review meeting summary and a quality report.
-
-The business is described in `workspace/config.md` (`project_context`) and, optionally, in
-short system-knowledge files. To use it for another product, change those two; the code and
-the prompts stay the same.
+| Step | Command | What you get |
+|---|---|---|
+| Learn the project | `run.py learn` | `knowledge/project_profile.md`: roles, modules, screens, APIs, statuses, rules; how tests are written in your automation project |
+| Get the story | `run.py fetch --story SHOP-12` | the story from Jira / Azure DevOps (read only), or paste it by hand |
+| Design the testing | `run.py design --story SHOP-12` | story analysis, gaps for the BA, test plan, test cases (Excel), automate-or-manual decisions, Gherkin |
+| Automate | `run.py automate --story SHOP-12` | real test code (Selenium + Java or Playwright + TypeScript) on a git branch, built and run, suspected bugs |
+| Report | `run.py report --story SHOP-12` | proof of testing, bug reports, UAT summary, quality KPIs |
+| Monthly | `run.py monthly` | KPIs and trends, control chart, Pareto, process audit |
 
 ```
-User story file (you paste it, 0 tokens)
-   │
-   ▼
-Orchestrator ──► Story analysis (Opus) ⇄ Reviewer (Sonnet)  flow steps, systems, requirements,
-            │                                               risk, regression areas, gaps for the BA/dev
-            ──► Test plan (Opus)      ⇄ Reviewer (Sonnet)    flow order, systems, entry/exit criteria
-            ──► Test cases (Opus)     ⇄ Reviewer (Sonnet)    per batch of requirements + regression
-            ──► Automation (Opus)     ⇄ Reviewer (Sonnet)    automate or keep manual, layer, Gherkin
-            ──► test_cases.xlsx  automation_scenarios.feature  story_analysis.md
-                requirement_gaps.csv  results.csv
-            ── PAUSE: send gaps to the BA/dev, run the cases, fill results.csv ──
-            ──► Report rows (Opus) ──► UAT summary (Opus)
-            ──► pot.xlsx  bug_reports.md  uat_summary.md  quality.md
-Monthly: all story runs of the month + escaped defects ──► monthly_report.md + monthly.xlsx
+             Application code ─┐    Automation project ─┐
+                               ▼                        ▼
+  learn       Project learner (read only) ⇄ Reviewer ──► knowledge/project_profile.md
+                                                         (read by every agent below)
+  fetch       Jira / Azure DevOps (read only) ──► stories/<ID>.md   (or paste it by hand)
+
+  design      Orchestrator ──► Story analysis ⇄ Reviewer    requirements, risk, regression, gaps
+                          ──► Test plan      ⇄ Reviewer    order, environments, entry/exit criteria
+                          ──► Test cases     ⇄ Reviewer    per batch of requirements + regression
+                          ──► Automation     ⇄ Reviewer    automate or manual, layer, Gherkin
+                          ──► test_cases.xlsx  automation_scenarios.feature  story_analysis.md  gaps
+
+  automate    Orchestrator ──► git branch qa-agents/<id> in your automation project
+                          ──► Automation engineer (reads, writes test code, runs build + tests)
+                              ⇄ fixed checks: coverage · only test folders · compiles · tests run
+                              ⇄ Reviewer (read only)  ──► commit per batch ──► automation_report.md
+
+              ── you: send the gaps to the BA/dev, run the manual cases, fill results.csv ──
+
+  report      Orchestrator ──► Report rows ──► UAT summary
+                          ──► pot.xlsx  bug_reports.md  uat_summary.md  quality.md
+  monthly     all story runs + escaped defects ──► monthly_report.md  monthly.xlsx
 ```
+
+Main agents run on Opus, reviewers on Sonnet, all through the Claude Code CLI with your Claude
+login (no API key). The product is described in `workspace/config.md` (`project_context`) and in
+`workspace/knowledge/` (written by `learn` and by you). To use it for another product, change
+those; the code and the prompts stay the same.
 
 **Approval gate.** The orchestrator approves a step only when its validator passes (fixed checks
 in code, e.g. every requirement has test cases) **and** the reviewer finds no **major** issues.

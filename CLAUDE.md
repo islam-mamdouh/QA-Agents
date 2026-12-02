@@ -1,7 +1,8 @@
 # Instructions for Claude Code
 
-This project is a Python 3 multi-agent manual-testing workflow that works for any business or
-product. One run = one user story. See README.md for the full picture.
+This project is a Python 3 multi-agent QA system (learn the project, fetch stories, design tests,
+write and run automation code, report) that works for any business or product.
+One story run = one user story. See README.md for the full picture.
 The product under test is described in `workspace/config.md` (`project_context`) and
 `workspace/knowledge/*.md`; settings, story files and runs also live in `workspace/`.
 
