@@ -24,6 +24,16 @@ inputs:
   knowledge_dir: knowledge      # *.md system knowledge given to every agent (git-ignored, keep it short)
   story_max_chars: 30000        # longer story text is trimmed (an incident is logged)
 
+# Optional: `python3 run.py learn` studies code folders (read only) and writes
+# knowledge/project_profile.md, so every agent knows the real modules, screens, APIs, rules and
+# (for the automation project) how tests are written there.
+learn:
+  app_dirs: []                  # application source code folders, e.g. [/Users/me/work/shop-app]
+  include_automation_project: true   # also study automation.project_dir
+  max_turns: 80                 # tool turns for the learner in one call
+  review_max_turns: 30
+  max_chars: 12000              # size limit of each folder's profile (it is sent with every call)
+
 # Optional: read stories with `python3 run.py fetch --story <ID>` (read only, nothing is written back).
 # Leave `type` empty to paste stories by hand.
 tracker:

@@ -73,7 +73,14 @@ python3 run.py check     # tests the config, the Claude Code login and the stori
 To read stories from Jira or Azure DevOps: set `tracker` in `workspace/config.md`, then
 `cp .env.example .env` and add your token there (read-only scope is enough).
 
-Optional but recommended: put short system-knowledge notes (screens, APIs, DB tables and status
+Recommended: let the agents learn the project from its code with `python3 run.py learn`
+(set `learn.app_dirs` and/or `automation.project_dir` first). A read-only learner agent studies
+each folder (roles, modules, screens, APIs, data and statuses, business rules, integrations; for
+the automation project: framework, run command, base test, page objects, conventions), a reviewer
+checks the facts against the files, and the result is written to
+`workspace/knowledge/project_profile.md`. Read it and correct anything wrong.
+
+You can also add your own short system-knowledge notes (screens, APIs, DB tables and status
 codes) in `workspace/knowledge/*.md`. Every agent reads them.
 
 ```
@@ -90,6 +97,7 @@ workspace/
 
 | Command | What it does |
 |---------|--------------|
+| `python3 run.py learn` | Studies the application code and the automation project (read only) and writes `knowledge/project_profile.md` for every agent |
 | `python3 run.py fetch --story SHOP-12` | Reads the story from Jira or Azure DevOps (`tracker` in `config.md`) into `stories/SHOP-12.md` |
 | `python3 run.py design --story US-1234` | New run for `stories/US-1234.md`: story analysis, test plan, test cases, automation scenarios |
 | `python3 run.py design --story US-1234 --file path/to/story.md` | Same, reading the story from another file |

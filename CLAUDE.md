@@ -38,6 +38,9 @@ The product under test is described in `workspace/config.md` (`project_context`)
   BA/dev team, enter `test_cases.xlsx` into the test management tool, run the cases and fill
   `results.csv` (evidence for every executed case; actual_result, bug_id and root_cause for every Fail).
   Run `report` only when the user says the results are ready.
+- Project knowledge: `python3 run.py learn` (needs `learn.app_dirs` and/or `automation.project_dir`).
+  It writes `workspace/knowledge/project_profile.md`; ask the user to read and correct it.
+  An unfinished learn run is continued by running `learn` again.
 - Automation code: `python3 run.py automate --story <STORY-ID>` (needs `automation.project_dir`
   in config.md and a clean git working tree there). It can take a long time; run it in the
   background. Never merge or delete the `qa-agents/<story-id>` branch for the user; tell them to

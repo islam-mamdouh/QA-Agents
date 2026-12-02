@@ -5,6 +5,8 @@ One run = one user story in workspace/stories/<STORY-ID>.md: paste the story tex
 `fetch` read it from Jira or Azure DevOps (read only; nothing is written back to the tracker).
 
   python3 run.py check                               test config and the Claude Code login
+  python3 run.py learn                               study the app code / automation project (read only) and
+                                                     write workspace/knowledge/project_profile.md
   python3 run.py fetch --story STORY-ID              read the story from Jira / Azure DevOps into stories/
   python3 run.py design --story STORY-ID [--file F]  story analysis -> test plan -> test cases
   python3 run.py resume [--run ID | --story ID]      continue a stopped run from its last checkpoint
@@ -58,6 +60,41 @@ def cmd_check(cfg: dict) -> None:
           if cfg["knowledge"] else "none (optional: add *.md files to the knowledge folder)")
 
 
+def learn_store(runs_dir: str) -> RunStore:
+    """learn runs live in runs/_learn/ (not counted as story runs). An unfinished one is continued."""
+    folder = Path(runs_dir) / "_learn"
+    try:
+        latest = RunStore.open(folder)
+        if latest.state.get("status") != "done":
+            return latest
+    except FileNotFoundError:
+        pass
+    return RunStore.create(folder, "learn")
+
+
+def run_safely(store: RunStore, work, again: str) -> int:
+    """Run one command with the same pause / stop / failure handling as the story commands."""
+    try:
+        work()
+        return 0
+    except ApprovalNeeded as waiting:
+        print(f"\nPaused at {waiting}. Read: {store.dir / 'approval_needed.md'}"
+              f"\n  Accept the latest draft: python3 run.py approve --run {store.dir.relative_to(store.dir.parent.parent)}"
+              f"\n  Or give more rounds:    {again}")
+        return 3
+    except KeyboardInterrupt:
+        store.set(status="stopped")
+        print(f"\nStopped. Continue with: {again}")
+        return 130
+    except Exception as error:  # noqa: BLE001
+        step = store.state.get("current_step") or store.state.get("phase")
+        store.set(status="failed", last_error=f"{type(error).__name__}: {error}")
+        store.incidents.log(step, "failure", f"{type(error).__name__}: {error}", "run stopped; fix and run again")
+        (store.dir / "last_error.txt").write_text(traceback.format_exc(), encoding="utf-8")
+        print(f"\nFailed at {step}: {error}\nDetails: {store.dir / 'last_error.txt'}\nFix the cause, then: {again}")
+        return 1
+
+
 def cmd_fetch(cfg: dict, story_id: str | None) -> int:
     if not story_id:
         print("fetch needs --story, e.g. python3 run.py fetch --story SHOP-123")
@@ -109,7 +146,7 @@ def cmd_monthly(cfg: dict, month: str | None) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=["check", "fetch", "design", "resume", "approve", "automate", "report", "status", "monthly"])
+    parser.add_argument("command", choices=["check", "learn", "fetch", "design", "resume", "approve", "automate", "report", "status", "monthly"])
     parser.add_argument("--story", help="user story id, e.g. US-1234 (design: required; other commands: its latest run)")
     parser.add_argument("--file", help="design only: story text file; default: workspace/stories/<STORY-ID>.md")
     parser.add_argument("--run", help="run id (folder name in workspace/runs/); default: latest")
@@ -133,6 +170,10 @@ def main() -> int:
         return cmd_fetch(cfg, args.story)
 
     runs_dir = cfg["flow"]["runs_dir"]
+    if args.command == "learn":
+        store = learn_store(runs_dir)
+        print(f"Run {store.dir}")
+        return run_safely(store, lambda: Orchestrator(cfg, store).learn(), "python3 run.py learn")
     try:
         if args.command == "design":
             if not args.story:
@@ -170,7 +211,9 @@ def main() -> int:
         elif args.command == "automate":
             orchestrator.automate()
         else:  # resume / approve: continue whatever phase was running
-            if store.state["phase"] == "automate":
+            if store.state["phase"] == "learn":
+                orchestrator.learn()
+            elif store.state["phase"] == "automate":
                 orchestrator.automate()
             elif store.state["phase"] == "report":
                 orchestrator.report(store.state.get("results_file"))
