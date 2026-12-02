@@ -16,11 +16,20 @@ class ExcelTest(unittest.TestCase):
         write_workbook(path, [("Test Cases", TEST_CASE_COLUMNS, [test_case_row(case)], None)])
         ws = load_workbook(path)["Test Cases"]
         self.assertEqual([c.value for c in ws[1]], ["Test ID", "Summary", "Module", "System", "Preconditions",
-                                                    "Test Steps", "Test Data", "Expected Result", "Type", "Priority"])
+                                                    "Test Steps", "Test Data", "API Request", "Expected Result",
+                                                    "Type", "Priority"])
         row = [c.value for c in ws[2]]
         self.assertEqual(row[4], "- Employee role\n- Leave balance 10 days")
         self.assertEqual(row[5], "1. Open leave form\n2. Submit")
+        self.assertIsNone(row[7])   # no API block: empty cell
         self.assertEqual(ws.freeze_panes, "A2")
+
+    def test_api_case_is_readable_in_one_cell(self):
+        case = {"id": "T1", "api": {"method": "POST", "endpoint": "/bookings", "auth": "none",
+                                    "request": "body: nights=2", "expected_status": 401,
+                                    "response_checks": ["error says login required", "no booking created"]}}
+        self.assertEqual(test_case_row(case)["api"], "POST /bookings\nAuth: none\nRequest: body: nights=2\n"
+                                                     "Expected status: 401\n- error says login required\n- no booking created")
 
     def test_pot_status_is_coloured(self):
         path = temp_dir() / "pot.xlsx"

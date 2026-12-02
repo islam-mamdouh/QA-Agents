@@ -11,7 +11,7 @@ from openpyxl.utils import get_column_letter
 TEST_CASE_COLUMNS = [
     ("Test ID", "id", 20), ("Summary", "summary", 45), ("Module", "module", 18), ("System", "system", 20),
     ("Preconditions", "preconditions", 40), ("Test Steps", "steps", 60), ("Test Data", "test_data", 30),
-    ("Expected Result", "expected_result", 60), ("Type", "type", 11), ("Priority", "priority", 10),
+    ("API Request", "api", 40), ("Expected Result", "expected_result", 60), ("Type", "type", 11), ("Priority", "priority", 10),
 ]
 AUTOMATION_COLUMNS = [
     ("Test ID", "id", 20), ("Summary", "summary", 45), ("Automate", "automate", 10), ("Layer", "layer", 9),
@@ -34,9 +34,22 @@ def as_text(value) -> str:
     return "" if value is None else str(value)
 
 
+def api_text(api) -> str:
+    """The API block of a test case as readable cell text (empty for UI-only cases)."""
+    if not api:
+        return ""
+    lines = [f"{api.get('method', '')} {api.get('endpoint', '')}".strip(),
+             f"Auth: {api.get('auth') or 'none'}"]
+    if api.get("request"):
+        lines.append(f"Request: {api['request']}")
+    lines.append(f"Expected status: {api.get('expected_status', '')}")
+    lines += [f"- {c}" for c in api.get("response_checks") or []]
+    return "\n".join(lines)
+
+
 def test_case_row(case: dict) -> dict:
     return {**case, "preconditions": "\n".join(f"- {p}" for p in case.get("preconditions") or []),
-            "steps": as_text(case.get("steps"))}
+            "steps": as_text(case.get("steps")), "api": api_text(case.get("api"))}
 
 
 def automation_row(case: dict, decision: dict) -> dict:

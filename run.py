@@ -86,7 +86,8 @@ def cmd_check(cfg: dict) -> None:
         state = f"{len(dirty)} uncommitted change(s): commit them before automate" if dirty else "clean"
         return f"{fw.name} project at {auto['project_dir']}, branch {branch}, {state}"
     check("Automation project", automation)
-    check("Learn sources", lambda: ", ".join(cfg["learn"]["app_dirs"]) or "none (optional: set learn.app_dirs)")
+    check("Learn sources", lambda: ", ".join(cfg["learn"]["app_dirs"] + cfg["learn"]["api_specs"])
+          or "none (optional: set learn.app_dirs and / or learn.api_specs)")
 
 
 def learn_store(runs_dir: str) -> RunStore:

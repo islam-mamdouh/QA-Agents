@@ -19,10 +19,11 @@ from pathlib import Path
 
 from . import render
 from .agents import Agents
-from . import gitrepo
+from . import apispec, gitrepo
 from .frameworks import get_framework
 from .excel import AUTOMATION_COLUMNS, POT_COLUMNS, TEST_CASE_COLUMNS, automation_row, simple_columns, rows_from_lists, test_case_row, write_workbook
 from .intake import story_path, read_story
+from .config import load_knowledge
 from .llm import LLM, code_writer, read_only
 from .quality import compute_quality
 from .results import STATUS_ORDER, read_results, write_template
@@ -104,7 +105,29 @@ def check_cases(ids: list):
                 raise ValueError(f"case '{name}' needs 'steps' as a non-empty list of actions")
             if case.get("type") not in CASE_TYPES or case.get("priority") not in PRIORITIES:
                 raise ValueError(f"case '{name}': type must be {'/'.join(CASE_TYPES)} and priority {'/'.join(PRIORITIES)}")
+            if case.get("api") is not None:
+                check_api_case(name, case["api"])
     return validate
+
+
+HTTP_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS")
+
+
+def check_api_case(name: str, api) -> None:
+    """The API block of a test case: a real method, a path, a status code and concrete checks."""
+    if not isinstance(api, dict):
+        raise ValueError(f"case '{name}': 'api' must be an object")
+    if str(api.get("method", "")).upper() not in HTTP_METHODS:
+        raise ValueError(f"case '{name}': api.method must be one of {', '.join(HTTP_METHODS)}")
+    endpoint = str(api.get("endpoint", ""))
+    if not (endpoint.startswith("/") or endpoint.startswith("http")):
+        raise ValueError(f"case '{name}': api.endpoint must be a path like /bookings/{{id}}")
+    status = api.get("expected_status")
+    if not isinstance(status, int) or not 100 <= status <= 599:
+        raise ValueError(f"case '{name}': api.expected_status must be an HTTP status code number")
+    checks = api.get("response_checks")
+    if not isinstance(checks, list) or not checks or not all(isinstance(c, str) and c for c in checks):
+        raise ValueError(f"case '{name}': api.response_checks must be a non-empty list of checks")
 
 
 def check_automation(ids: list):
@@ -427,7 +450,7 @@ class Orchestrator:
     def _automation(self, story: dict, cases: list) -> dict:
         """Automation analyst decides per case: automate (with a Gherkin scenario) or keep manual."""
         fields = ("id", "summary", "module", "system", "preconditions", "steps", "test_data",
-                  "expected_result", "type", "priority")
+                  "expected_result", "type", "priority", "api")
         decisions = {}
         for i, batch in enumerate(chunk(cases, self.flow["automation_batch_size"]), 1):
             task = {"story": {"id": story["id"], "title": story["title"]},
@@ -441,19 +464,39 @@ class Orchestrator:
 
     # ---- learn: understand the project from its code ---------------------------------
     def learn(self) -> Path:
-        """Study the application code and the automation project (read only) and write
-        knowledge/project_profile.md, which every agent then reads with every call."""
+        """Read the API definitions (plain Python) into knowledge/api_endpoints.md, then study the
+        application code and the automation project (read only) and write knowledge/project_profile.md.
+        Every agent reads both files with every call."""
         learn = self.cfg["learn"]
+        knowledge = Path(self.cfg["inputs"]["knowledge_dir"])
         sources = [(str(d), "application") for d in learn["app_dirs"]]
         if learn["include_automation_project"] and self.cfg["automation"].get("project_dir"):
             sources.append((self.cfg["automation"]["project_dir"], "automation"))
+        if not sources and not learn["api_specs"]:
+            raise WorkflowError("Nothing to learn from: set learn.api_specs, learn.app_dirs and/or "
+                                "automation.project_dir in config.md.")
+        self.store.set(phase="learn", status="running")
+
+        if learn["api_specs"]:
+            def read_apis():
+                try:
+                    apis = [apispec.parse(s) for s in learn["api_specs"]]
+                except apispec.ApiSpecError as error:
+                    raise WorkflowError(str(error)) from None
+                knowledge.mkdir(parents=True, exist_ok=True)
+                (knowledge / "api_endpoints.md").write_text(apispec.to_markdown(apis, learn["api_max_chars"]),
+                                                            encoding="utf-8")
+                return sum(len(a["endpoints"]) for a in apis)
+            count = self._step("00_api_specs", read_apis)
+            print(f"   {count} endpoint(s) written to {knowledge / 'api_endpoints.md'}")
+            self.cfg["knowledge"] = load_knowledge(str(knowledge))   # the learner sees the endpoints too
+            self.agents.knowledge = self.cfg["knowledge"]
         if not sources:
-            raise WorkflowError("Nothing to learn from: set learn.app_dirs and/or automation.project_dir in config.md.")
+            self.store.set(status="done", current_step=None)
+            return knowledge / "api_endpoints.md"
         missing = [d for d, _ in sources if not Path(d).is_dir()]
         if missing:
             raise WorkflowError(f"Folder not found: {', '.join(missing)}")
-        self.store.set(phase="learn", status="running")
-
         sections = []
         for i, (folder, kind) in enumerate(sources, 1):
             task = {"kind": kind, "folder": folder,
@@ -464,7 +507,7 @@ class Orchestrator:
                                      writer_tools=tools, reviewer_tools=read_only(folder, max_turns=learn["review_max_turns"]))
             sections.append(render.profile_section(folder, kind, profile))
 
-        path = Path(self.cfg["inputs"]["knowledge_dir"]) / "project_profile.md"
+        path = knowledge / "project_profile.md"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(render.profile_md(sections, self._notes("00_learn")), encoding="utf-8")
         self.store.set(status="done", current_step=None)
@@ -498,7 +541,7 @@ class Orchestrator:
         chosen = [c for c in cases if decisions.get(c["id"], {}).get("automate") == "yes"]
         if not chosen:
             print("No test case was chosen for automation in this run.")
-        fields = ("id", "summary", "preconditions", "steps", "test_data", "expected_result")
+        fields = ("id", "summary", "preconditions", "steps", "test_data", "expected_result", "api")
         writer = code_writer(project, list(fw.agent_commands), max_turns=auto["max_turns"])
         reviewer = read_only(project, max_turns=auto["review_max_turns"])
         batches = []

@@ -44,6 +44,8 @@ AUTOMATION_DEFAULTS = {
 
 LEARN_DEFAULTS = {
     "app_dirs": [],                      # application source code folders to study (read only)
+    "api_specs": [],                     # OpenAPI / Swagger / Postman files or URLs (parsed in Python, no LLM)
+    "api_max_chars": 15000,              # size limit of knowledge/api_endpoints.md
     "include_automation_project": True,  # also study automation.project_dir (conventions for `automate`)
     "max_turns": 80,                     # tool turns for the learner in one call
     "review_max_turns": 30,
@@ -122,6 +124,8 @@ def load_config() -> dict:
     cfg["tracker"] = cfg.get("tracker") or {}
     cfg["learn"] = {**LEARN_DEFAULTS, **(cfg.get("learn") or {})}
     cfg["learn"]["app_dirs"] = [_in_folder(d) for d in cfg["learn"]["app_dirs"] or []]
+    cfg["learn"]["api_specs"] = [s if re.match(r"^https?://", str(s)) else _in_folder(s)
+                                 for s in cfg["learn"]["api_specs"] or []]
     cfg["test_environment"] = str(cfg.get("test_environment") or "QA environment").strip()
     cfg["project_context"] = (cfg.get("project_context") or "").strip()
     cfg["knowledge"] = load_knowledge(cfg["inputs"]["knowledge_dir"])

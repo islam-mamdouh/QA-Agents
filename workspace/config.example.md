@@ -29,6 +29,8 @@ inputs:
 # (for the automation project) how tests are written there.
 learn:
   app_dirs: []                  # application source code folders, e.g. [/Users/me/work/shop-app]
+  api_specs: []                 # OpenAPI / Swagger / Postman files or URLs, e.g. [https://api.example.com/v3/api-docs]
+  api_max_chars: 15000          # size limit of knowledge/api_endpoints.md
   include_automation_project: true   # also study automation.project_dir
   max_turns: 80                 # tool turns for the learner in one call
   review_max_turns: 30
@@ -51,7 +53,7 @@ tracker:
 # automation project, on a new git branch, then builds and runs it. Optional.
 automation:
   project_dir: ""               # e.g. /Users/me/work/shop-automation (a git repository, committed)
-  framework: selenium-java      # selenium-java (Selenium + Java + TestNG + Maven) | playwright-ts (Playwright + TypeScript)
+  framework: selenium-java      # selenium-java (UI) | restassured-java (API) | playwright-ts (UI and API)
   base_url: ""                  # the application under test, e.g. https://qa.example.com
   batch_size: 5                 # test cases per agent call
   max_turns: 60                 # tool turns the writer may use in one call

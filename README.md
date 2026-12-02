@@ -7,18 +7,19 @@ fixed rules in code and by a reviewer agent, and the orchestrator approves each 
 
 | Step | Command | What you get |
 |---|---|---|
-| Learn the project | `run.py learn` | `knowledge/project_profile.md`: roles, modules, screens, APIs, statuses, rules; how tests are written in your automation project |
+| Learn the project | `run.py learn` | `knowledge/api_endpoints.md` from your OpenAPI / Swagger / Postman files; `knowledge/project_profile.md`: roles, modules, screens, APIs, statuses, rules; how tests are written in your automation project |
 | Get the story | `run.py fetch --story SHOP-12` | the story from Jira / Azure DevOps (read only), or paste it by hand |
 | Design the testing | `run.py design --story SHOP-12` | story analysis, gaps for the BA, test plan, test cases (Excel), automate-or-manual decisions, Gherkin |
-| Automate | `run.py automate --story SHOP-12` | real test code (Selenium + Java or Playwright + TypeScript) on a git branch, built and run, suspected bugs |
+| Automate | `run.py automate --story SHOP-12` | real UI and API test code (Selenium + Java, REST Assured + Java, or Playwright + TypeScript) on a git branch, built and run, suspected bugs |
 | Report | `run.py report --story SHOP-12` | proof of testing, bug reports, UAT summary, quality KPIs |
 | Monthly | `run.py monthly` | KPIs and trends, control chart, Pareto, process audit |
 
 ```
              Application code ─┐    Automation project ─┐
                                ▼                        ▼
-  learn       Project learner (read only) ⇄ Reviewer ──► knowledge/project_profile.md
-                                                         (read by every agent below)
+  learn       API definitions (OpenAPI / Swagger / Postman, plain Python) ──► knowledge/api_endpoints.md
+              Project learner (read only) ⇄ Reviewer ──► knowledge/project_profile.md
+                                                         (both read by every agent below)
   fetch       Jira / Azure DevOps (read only) ──► stories/<ID>.md   (or paste it by hand)
 
   design      Orchestrator ──► Story analysis ⇄ Reviewer    requirements, risk, regression, gaps
@@ -85,12 +86,18 @@ python3 run.py check     # tests the config, the Claude Code login and the stori
 To read stories from Jira or Azure DevOps: set `tracker` in `workspace/config.md`, then
 `cp .env.example .env` and add your token there (read-only scope is enough).
 
-Recommended: let the agents learn the project from its code with `python3 run.py learn`
-(set `learn.app_dirs` and/or `automation.project_dir` first). A read-only learner agent studies
-each folder (roles, modules, screens, APIs, data and statuses, business rules, integrations; for
-the automation project: framework, run command, base test, page objects, conventions), a reviewer
-checks the facts against the files, and the result is written to
-`workspace/knowledge/project_profile.md`. Read it and correct anything wrong.
+Recommended: let the agents learn the project with `python3 run.py learn`.
+
+- **API definitions** (`learn.api_specs`: OpenAPI 3, Swagger 2 or Postman collection files or URLs)
+  are read in plain Python, no tokens used, into `workspace/knowledge/api_endpoints.md`: every
+  endpoint with method, path, auth, parameters, request fields with their rules (required, type,
+  enum, min / max, length, pattern) and response codes. The test case writer then designs API
+  cases against the real endpoints, and the reviewer flags invented ones.
+- **Code** (`learn.app_dirs` and/or `automation.project_dir`): a read-only learner agent studies
+  each folder (roles, modules, screens, APIs, data and statuses, business rules, integrations; for
+  the automation project: framework, run command, base test, page objects, conventions), a
+  reviewer checks the facts against the files, and the result is written to
+  `workspace/knowledge/project_profile.md`. Read it and correct anything wrong.
 
 You can also add your own short system-knowledge notes (screens, APIs, DB tables and status
 codes) in `workspace/knowledge/*.md`. Every agent reads them.
@@ -122,6 +129,15 @@ workspace/
 
 `--story` picks the latest run of that story; `--run <run-id>` picks a specific run; with neither,
 the latest run is used. `--results <file>` reads results from another CSV.
+
+### API test cases
+A case checked through an API carries an `api` block, shown in the **API Request** column of
+`test_cases.xlsx`: method and endpoint, auth (role or none), request parameters and body,
+expected status code and response checks. For each endpoint in scope the writer covers the success
+case, missing required fields, invalid types / formats / enum values, limits, 401, 403, 404 and
+409 where they apply. A validator rejects API cases without a real method, a path, a numeric
+status code or concrete response checks. These cases get layer `api` and are automated with
+`restassured-java` or `playwright-ts`.
 
 ### After design
 - `test_cases.xlsx` - sheet **Test Cases** has the usual test-case fields: Test ID, Summary, Module,
@@ -173,8 +189,9 @@ in **your own automation project** (`automation.project_dir` in `config.md`). Su
 
 | `framework` | Stack | Agent may change | Build check | Test run |
 |---|---|---|---|---|
-| `selenium-java` | Selenium WebDriver + Java + TestNG + Maven | `src/test/` | `mvn test-compile` | `mvn test -Dtest=...` (Surefire reports) |
-| `playwright-ts` | Playwright Test + TypeScript | `tests/`, `e2e/`, `pages/`, `fixtures/`, `test-data/` | `npx playwright test --list` | `npx playwright test <specs>` (JUnit reporter) |
+| `selenium-java` | Selenium WebDriver + Java + TestNG + Maven (UI) | `src/test/` | `mvn test-compile` | `mvn test -Dtest=...` (Surefire reports) |
+| `restassured-java` | REST Assured + Java + TestNG + Maven (API) | `src/test/` | `mvn test-compile` | `mvn test -Dtest=...` (Surefire reports) |
+| `playwright-ts` | Playwright Test + TypeScript (UI and API) | `tests/`, `e2e/`, `pages/`, `fixtures/`, `test-data/` | `npx playwright test --list` | `npx playwright test <specs>` (JUnit reporter) |
 
 Build and report output (`target/`, `test-results/`, ...) is ignored by the checks and never committed.
 

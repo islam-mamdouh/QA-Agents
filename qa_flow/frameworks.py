@@ -6,14 +6,15 @@ The automation step does not know any framework. It asks the adapter:
   - which commands the agent itself may run while it works,
   - where the JUnit XML results are written.
 
-Supported: selenium-java (Selenium + Java + TestNG + Maven) and playwright-ts (Playwright + TypeScript).
+Supported: selenium-java (Selenium + Java + TestNG + Maven), restassured-java (REST Assured + Java +
+TestNG + Maven, API tests) and playwright-ts (Playwright + TypeScript, UI and API tests).
 To support another framework, add one Framework below.
 """
 import os
 import shutil
 import subprocess
 import xml.etree.ElementTree as ET
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 
@@ -94,6 +95,19 @@ FRAMEWORKS = {
                      "existing folder. Run only your spec files, e.g. `npx playwright test tests/login.spec.ts`."),
     ),
 }
+
+
+# API tests in a Java project: same Maven build and Surefire reports as Selenium, different guidance.
+FRAMEWORKS["restassured-java"] = replace(
+    FRAMEWORKS["selenium-java"], name="restassured-java",
+    description="REST Assured with Java, TestNG and Maven (API tests, standard Maven layout).",
+    agent_guide=("In your reply, `class` is the short test class name (no package) and `method` the test method "
+                 "name. Check every API test case completely: status code, the response fields and values in the "
+                 "expected result, and the error message for negative cases. Reuse the project's request "
+                 "specification / base URI / auth setup; never hard-code tokens. Prefer JSON schema or POJO "
+                 "checks when the project already uses them. Create test data through the API in the test "
+                 "and clean it up afterwards when the API allows it, so tests do not depend on each other."),
+)
 
 
 def get_framework(name: str) -> Framework:
