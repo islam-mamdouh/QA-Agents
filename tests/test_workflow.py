@@ -14,7 +14,7 @@ The employee submits a leave request with start and end dates. The system reject
 when the requested days are more than the remaining leave balance."""
 
 
-def fake_write(self, role, task, step, previous=None, issues=None, validate=None):
+def fake_write(self, role, task, step, previous=None, issues=None, validate=None, toolset=None):
     if role == "story_analysis":
         assert "US-1234" in task["story"]["text"]
         out = {"summary": "Leave balance check", "flow_steps": ["submit request", "manager approval"], "systems": ["Web portal", "DB"],

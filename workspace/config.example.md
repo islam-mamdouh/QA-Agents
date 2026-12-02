@@ -24,6 +24,18 @@ inputs:
   knowledge_dir: knowledge      # *.md system knowledge given to every agent (git-ignored, keep it short)
   story_max_chars: 30000        # longer story text is trimmed (an incident is logged)
 
+# Automation scripts (`python3 run.py automate`): the agent writes test code into your own
+# automation project, on a new git branch, then builds and runs it. Optional.
+automation:
+  project_dir: ""               # e.g. /Users/me/work/shop-automation (a git repository, committed)
+  framework: selenium-java      # Selenium + Java + TestNG + Maven (see qa_flow/frameworks.py)
+  base_url: ""                  # the application under test, e.g. https://qa.example.com
+  batch_size: 5                 # test cases per agent call
+  max_turns: 60                 # tool turns the writer may use in one call
+  review_max_turns: 25          # tool turns the reviewer may use in one call
+  command_timeout: 1800         # seconds for one build or test run
+  branch_prefix: qa-agents/     # the agent works on qa-agents/<story-id>
+
 # Shown in bug reports and the POT. Name only; never put credentials here.
 test_environment: QA environment
 

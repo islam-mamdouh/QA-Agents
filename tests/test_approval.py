@@ -16,11 +16,11 @@ class ReviewLoop:
     def __init__(self, clean_from=None):
         self.clean_from, self.rounds = clean_from, 0
 
-    def write(self, role, task, step, previous=None, issues=None, validate=None):
+    def write(self, role, task, step, previous=None, issues=None, validate=None, toolset=None):
         self.rounds += 1
         return {"version": self.rounds}
 
-    def review(self, stage, task, draft, step, previous_issues=None):
+    def review(self, stage, task, draft, step, previous_issues=None, toolset=None):
         clean = self.clean_from is not None and draft["version"] >= self.clean_from
         return {"issues": [] if clean else [MAJOR]}
 
