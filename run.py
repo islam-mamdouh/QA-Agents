@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""QA agents - manual testing workflow driven by user stories - command line.
+"""QA Agents - multi-agent QA system - command line.
 
 One run = one user story in workspace/stories/<STORY-ID>.md: paste the story text into it, or let
 `fetch` read it from Jira or Azure DevOps (read only; nothing is written back to the tracker).
@@ -22,11 +22,14 @@ One run = one user story in workspace/stories/<STORY-ID>.md: paste the story tex
 Without --run or --story, the latest run is used. Everything lives in workspace/.
 """
 import argparse
+import os
 import sys
 import traceback
 from pathlib import Path
 
+from qa_flow import gitrepo
 from qa_flow.config import ConfigError, load_config
+from qa_flow.frameworks import get_framework
 from qa_flow.intake import IntakeError, story_path
 from qa_flow.llm import LLM
 from qa_flow.orchestrator import ApprovalNeeded, Orchestrator, WorkflowError
@@ -54,10 +57,36 @@ def cmd_check(cfg: dict) -> None:
         folder = Path(cfg["inputs"]["stories_dir"])
         if not folder.is_dir():
             raise FileNotFoundError(f"{folder} does not exist; create it and add one <STORY-ID>.md per story")
-        return f"{len(list(folder.glob('*.md')))} story file(s) in {folder}"
+        return f"{len([f for f in folder.glob('*.md') if f.name.lower() != 'readme.md'])} story file(s) in {folder}"
     check("Stories folder", stories)
     check("System knowledge", lambda: f"{len(cfg['knowledge'])} characters loaded from {cfg['inputs']['knowledge_dir']}"
           if cfg["knowledge"] else "none (optional: add *.md files to the knowledge folder)")
+
+    def tracker():
+        kind = cfg["tracker"].get("type")
+        if not kind:
+            return "none (stories are pasted by hand)"
+        names = {"jira": ["JIRA_API_TOKEN"] + (["JIRA_EMAIL"] if cfg["tracker"].get("deployment", "cloud") == "cloud" else []),
+                 "azure_devops": ["AZURE_DEVOPS_PAT"]}.get(kind)
+        if names is None:
+            raise ValueError(f"unknown tracker.type '{kind}' (jira or azure_devops)")
+        missing = [n for n in names if not os.environ.get(n)]
+        if missing:
+            raise ValueError(f"{', '.join(missing)} not set in .env")
+        return f"{kind}, token found (not tested; run fetch to test it)"
+    check("Tracker", tracker)
+
+    def automation():
+        auto = cfg["automation"]
+        if not auto.get("project_dir"):
+            return "none (optional: set automation.project_dir for run.py automate)"
+        fw = get_framework(auto["framework"])
+        branch = gitrepo.git(auto["project_dir"], "rev-parse", "--abbrev-ref", "HEAD").strip()
+        dirty = [f for f in gitrepo.changed_files(auto["project_dir"]) if not fw.is_generated(f)]
+        state = f"{len(dirty)} uncommitted change(s): commit them before automate" if dirty else "clean"
+        return f"{fw.name} project at {auto['project_dir']}, branch {branch}, {state}"
+    check("Automation project", automation)
+    check("Learn sources", lambda: ", ".join(cfg["learn"]["app_dirs"]) or "none (optional: set learn.app_dirs)")
 
 
 def learn_store(runs_dir: str) -> RunStore:
