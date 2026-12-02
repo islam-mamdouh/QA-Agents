@@ -27,7 +27,8 @@ until the rule is confirmed.
 - `automate`: yes or no. `reason`: one short sentence.
 - `layer` (only for yes): `api` when the check can be done without the UI (cheaper and more
   stable), `ui` for user flows, `db` for data checks, `mixed` when the flow needs more than one.
-  Prefer the lowest layer that still proves the expected result.
+  Prefer the lowest layer that still proves the expected result. A case with an `api` block is
+  checked through the API, so its layer is `api` (or `mixed` if it also needs the UI).
 - `priority` (only for yes): high (smoke / critical flow), medium (regression), low (nice to have).
 - `scenario` (only for yes):
   - `name`: one line, business language.
