@@ -40,11 +40,12 @@ The product under test is described in `workspace/config.md` (`project_context`)
   `results.csv` (evidence for every executed case; actual_result, bug_id and root_cause for every Fail).
   Run `report` only when the user says the results are ready.
 - Project knowledge: `python3 run.py learn` (needs `learn.api_specs`, `learn.app_dirs` and/or
-  `automation.project_dir`). It writes `workspace/knowledge/api_endpoints.md` (from API
+  `automation.projects`). It writes `workspace/knowledge/api_endpoints.md` (from API
   definitions, no LLM) and `workspace/knowledge/project_profile.md`; ask the user to read and correct them.
   An unfinished learn run is continued by running `learn` again.
-- Automation code: `python3 run.py automate --story <STORY-ID>` (needs `automation.project_dir`
-  in config.md and a clean git working tree there). It can take a long time; run it in the
+- Automation code: `python3 run.py automate --story <STORY-ID> [--project <name>]` (needs
+  `automation.projects` in config.md, for example `ui` and `api`, each a git repository with a
+  clean working tree). Cases are routed to projects by layer. It can take a long time; run it in the
   background. Never merge or delete the `qa-agents/<story-id>` branch for the user; tell them to
   review it and to verify every suspected bug in `automation_report.md` manually.
 - Monthly report: `python3 run.py monthly [--month YYYY-MM]`. Defects found after release go in

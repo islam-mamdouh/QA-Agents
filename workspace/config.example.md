@@ -31,7 +31,7 @@ learn:
   app_dirs: []                  # application source code folders, e.g. [/Users/me/work/shop-app]
   api_specs: []                 # OpenAPI / Swagger / Postman files or URLs, e.g. [https://api.example.com/v3/api-docs]
   api_max_chars: 15000          # size limit of knowledge/api_endpoints.md
-  include_automation_project: true   # also study automation.project_dir
+  include_automation_project: true   # also study the automation projects
   max_turns: 80                 # tool turns for the learner in one call
   review_max_turns: 30
   max_chars: 12000              # size limit of each folder's profile (it is sent with every call)
@@ -50,16 +50,28 @@ tracker:
   include_comments: true
 
 # Automation scripts (`python3 run.py automate`): the agent writes test code into your own
-# automation project, on a new git branch, then builds and runs it. Optional.
+# automation projects, on a new git branch, then builds and runs it. Optional.
+# Each case chosen for automation has a layer (ui, api, db, mixed) and goes to the one project that
+# takes that layer. Run one project only with: python3 run.py automate --story <ID> --project api
 automation:
-  project_dir: ""               # e.g. /Users/me/work/shop-automation (a git repository, committed)
-  framework: selenium-java      # selenium-java (UI) | restassured-java (API) | playwright-ts (UI and API)
-  base_url: ""                  # the application under test, e.g. https://qa.example.com
+  projects:
+    ui:
+      project_dir: ""           # e.g. /Users/me/work/shop-ui-tests (a git repository, committed)
+      framework: selenium-java  # selenium-java | restassured-java | playwright-ts
+      base_url: ""              # e.g. https://qa.example.com
+      layers: [ui, mixed]       # default for selenium-java
+    api:
+      project_dir: ""           # e.g. /Users/me/work/shop-api-tests
+      framework: restassured-java
+      base_url: ""              # e.g. https://qa-api.example.com
+      layers: [api]             # default for restassured-java
+  # Delete a project you do not have. With only one project you can also write:
+  #   project_dir: /path   framework: playwright-ts   (it takes every layer its framework can test)
   batch_size: 5                 # test cases per agent call
   max_turns: 60                 # tool turns the writer may use in one call
   review_max_turns: 25          # tool turns the reviewer may use in one call
   command_timeout: 1800         # seconds for one build or test run
-  branch_prefix: qa-agents/     # the agent works on qa-agents/<story-id>
+  branch_prefix: qa-agents/     # the agent works on qa-agents/<story-id> in each project
 
 # Shown in bug reports and the POT. Name only; never put credentials here.
 test_environment: QA environment

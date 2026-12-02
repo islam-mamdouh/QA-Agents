@@ -28,7 +28,7 @@ fixed rules in code and by a reviewer agent, and the orchestrator approves each 
                           ──► Automation     ⇄ Reviewer    automate or manual, layer, Gherkin
                           ──► test_cases.xlsx  automation_scenarios.feature  story_analysis.md  gaps
 
-  automate    Orchestrator ──► git branch qa-agents/<id> in your automation project
+  automate    Orchestrator ──► UI cases -> UI project, API cases -> API project (git branch qa-agents/<id> in each)
                           ──► Automation engineer (reads, writes test code, runs build + tests)
                               ⇄ fixed checks: coverage · only test folders · compiles · tests run
                               ⇄ Reviewer (read only)  ──► commit per batch ──► automation_report.md
@@ -93,7 +93,7 @@ Recommended: let the agents learn the project with `python3 run.py learn`.
   endpoint with method, path, auth, parameters, request fields with their rules (required, type,
   enum, min / max, length, pattern) and response codes. The test case writer then designs API
   cases against the real endpoints, and the reviewer flags invented ones.
-- **Code** (`learn.app_dirs` and/or `automation.project_dir`): a read-only learner agent studies
+- **Code** (`learn.app_dirs` and/or the projects in `automation.projects`): a read-only learner agent studies
   each folder (roles, modules, screens, APIs, data and statuses, business rules, integrations; for
   the automation project: framework, run command, base test, page objects, conventions), a
   reviewer checks the facts against the files, and the result is written to
@@ -120,7 +120,7 @@ workspace/
 | `python3 run.py fetch --story SHOP-12` | Reads the story from Jira or Azure DevOps (`tracker` in `config.md`) into `stories/SHOP-12.md` |
 | `python3 run.py design --story US-1234` | New run for `stories/US-1234.md`: story analysis, test plan, test cases, automation scenarios |
 | `python3 run.py design --story US-1234 --file path/to/story.md` | Same, reading the story from another file |
-| `python3 run.py automate --story US-1234` | Writes automation code for the cases chosen in design, in your automation project, on a new branch; builds and runs it |
+| `python3 run.py automate --story US-1234 [--project api]` | Writes automation code for the cases chosen in design: UI cases in the UI project, API cases in the API project, each on a new branch; builds and runs it |
 | `python3 run.py report --story US-1234` | Reads your `results.csv` and writes POT, bug reports, UAT summary, quality report |
 | `python3 run.py resume --story US-1234` | Continues a stopped or failed run from its last checkpoint (on a paused review loop: gives the author more rounds) |
 | `python3 run.py approve --story US-1234` | Accepts the draft a paused review loop is waiting on, then continues |
@@ -185,7 +185,19 @@ required field. You can edit the file and run `report` again; the report is rege
 ## Automation scripts
 
 `python3 run.py automate --story US-1234` turns the cases chosen for automation into real test code
-in **your own automation project** (`automation.project_dir` in `config.md`). Supported frameworks:
+in **your own automation projects** (`automation.projects` in `config.md`), for example a UI project
+and an API project. Each case has a layer (ui, api, db, mixed) and goes to the one project that
+takes that layer; `--project api` runs one project only. Each project gets its own branch, commits
+and section in `automation_report.md`. Cases whose layer no project takes are listed in the report.
+
+```yaml
+automation:
+  projects:
+    ui:  {project_dir: /work/shop-ui-tests,  framework: selenium-java,    base_url: https://qa.example.com,     layers: [ui, mixed]}
+    api: {project_dir: /work/shop-api-tests, framework: restassured-java, base_url: https://qa-api.example.com, layers: [api]}
+```
+
+Supported frameworks:
 
 | `framework` | Stack | Agent may change | Build check | Test run |
 |---|---|---|---|---|
@@ -196,7 +208,8 @@ in **your own automation project** (`automation.project_dir` in `config.md`). Su
 Build and report output (`target/`, `test-results/`, ...) is ignored by the checks and never committed.
 
 ```
-Orchestrator ──► git: new branch qa-agents/<story-id> (your working tree must be clean)
+Orchestrator ──► route each case by layer: ui / mixed -> UI project, api -> API project
+            ──► per project: git branch qa-agents/<story-id> (the working tree must be clean)
             ──► per batch of cases:
                   Writer (Opus, tools: read, write test files, the framework's build / test commands)
                     studies the project (base test, page objects, config, naming) and writes the tests
@@ -212,7 +225,7 @@ Orchestrator ──► git: new branch qa-agents/<story-id> (your working tree m
   a **suspected bug** with the reason. Verify suspected bugs manually before raising them.
 - The agent cannot change your build file, dependencies, CI or application code, and cannot run
   any command except the build and test commands of the framework.
-- Review the result like any pull request: `git -C <project_dir> log -p qa-agents/<story-id>`.
+- Review the result like any pull request, in each project: `git -C <project_dir> log -p qa-agents/<story-id>`.
   To throw it away: switch back to your branch and delete `qa-agents/<story-id>`.
 - New framework: add one `Framework` entry in `qa_flow/frameworks.py` (editable and generated
   folders, build and run commands, JUnit XML report folder, how tests are named).

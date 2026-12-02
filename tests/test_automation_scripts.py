@@ -38,6 +38,7 @@ def make_repo() -> str:
 
 class FakeFramework:
     """Same interface as frameworks.Framework, with preset compile and test results."""
+    name = "fake"
     description = "fake framework"
     editable = ("src/test/",)
     agent_commands = ("mvn test",)
@@ -189,52 +190,93 @@ class CheckScriptsTest(EnvTest):
 
 
 class AutomateFlowTest(EnvTest):
-    def test_writes_tests_on_a_branch_and_commits_each_batch(self):
-        repo = make_repo()
-        cfg = base_cfg()
-        cfg["automation"]["project_dir"] = repo
-        store = RunStore.create(cfg["flow"]["runs_dir"], "US-1")
-        store.save("01_story", {"id": "US-1", "title": "Login"})
-        cases = [{"id": f"US-1-TC-00{n}", "summary": f"case {n}", "steps": ["s"], "expected_result": "ok"} for n in (1, 2, 3)]
-        store.save("test_cases", cases)
-        store.save("automation", {"US-1-TC-001": {"automate": "yes", "layer": "ui"},
-                                  "US-1-TC-002": {"automate": "no"},
-                                  "US-1-TC-003": {"automate": "yes", "layer": "ui"}})
-        fw = FakeFramework(results={("LoginTest", "t001"): ("passed", ""), ("LoginTest", "t003"): ("passed", "")})
-        seen = {}
+    """Two projects: UI cases go to the Selenium project, API cases to the REST Assured project."""
+
+    def setUp(self):
+        super().setUp()
+        self.ui_repo, self.api_repo = make_repo(), make_repo()
+        self.cfg = base_cfg()
+        self.cfg["automation"]["projects"] = {
+            "ui": {"project_dir": self.ui_repo, "framework": "selenium-java", "base_url": "https://web", "layers": ["ui", "mixed"]},
+            "api": {"project_dir": self.api_repo, "framework": "restassured-java", "base_url": "https://api", "layers": ["api"]}}
+        self.store = RunStore.create(self.cfg["flow"]["runs_dir"], "US-1")
+        self.store.save("01_story", {"id": "US-1", "title": "Login"})
+        layers = {1: "ui", 2: None, 3: "ui", 4: "api", 5: "db"}
+        self.store.save("test_cases", [{"id": f"US-1-TC-00{n}", "summary": f"case {n}", "steps": ["s"],
+                                        "expected_result": "ok"} for n in layers])
+        self.store.save("automation", {f"US-1-TC-00{n}": ({"automate": "yes", "layer": layer} if layer else {"automate": "no"})
+                                       for n, layer in layers.items()})
+        self.calls = []
+
+    def run_automate(self, only=None):
+        frameworks = {name: FakeFramework(results={(cls, f"t00{n}"): ("passed", "")
+                                                   for cls, n in (("LoginTest", 1), ("LoginTest", 3), ("LoginApiTest", 4))})
+                      for name in ("selenium-java", "restassured-java")}
 
         def fake_write(_self, role, task, step, previous=None, issues=None, validate=None, toolset=None):
-            seen["toolset"] = toolset
             ids = [c["id"] for c in task["test_cases"]]
-            Path(repo, "src/test/java/LoginTest.java").write_text(f"class LoginTest {{ /* {ids} */ }}")
-            data = {"tests": [{"test_id": i, "class": "LoginTest", "method": "t" + i[-3:]} for i in ids]}
+            cls = "LoginApiTest" if "api" in step else "LoginTest"
+            self.calls.append({"step": step, "ids": ids, "cwd": toolset.cwd, "base_url": task["base_url"],
+                               "tools": toolset.allowed})
+            Path(toolset.cwd, f"src/test/java/{cls}.java").write_text(f"class {cls} {{ /* {ids} */ }}")
+            data = {"tests": [{"test_id": i, "class": cls, "method": "t" + i[-3:]} for i in ids]}
             validate(data)
             return data
 
         def fake_review(_self, stage, task, draft, step, previous_issues=None, toolset=None):
-            seen["review_toolset"] = toolset
+            self.assertNotIn("Write", toolset.tools)
             return {"verdict": "approve", "issues": []}
 
-        with mock.patch.object(orchestrator, "get_framework", lambda name: fw), \
+        with mock.patch.object(orchestrator, "get_framework", lambda name: frameworks[name]), \
              mock.patch.object(Agents, "write", fake_write), mock.patch.object(Agents, "review", fake_review):
-            Orchestrator(cfg, store).automate()
+            Orchestrator(self.cfg, self.store).automate(only)
 
-        branch = gitrepo.git(repo, "rev-parse", "--abbrev-ref", "HEAD").strip()
-        self.assertEqual(branch, "qa-agents/us-1")
-        log = gitrepo.git(repo, "log", "--format=%s").splitlines()
-        self.assertEqual(log[0], "Add automated tests for US-1: US-1-TC-001, US-1-TC-003")
-        self.assertEqual(gitrepo.changed_files(repo), [])
-        self.assertIn("Bash(mvn test:*)", seen["toolset"].allowed)
-        self.assertNotIn("Write", seen["review_toolset"].tools)
-        report = (store.dir / "automation_report.md").read_text()
-        self.assertIn("`LoginTest.t001` | passed", report)
-        self.assertEqual(store.state["status"], "automation_done")
+    def test_cases_go_to_the_project_of_their_layer(self):
+        self.run_automate()
+        by_step = {c["step"]: c for c in self.calls}
+        ui, api = by_step["07_ui_scripts_b01"], by_step["07_api_scripts_b01"]
+        self.assertEqual((ui["ids"], ui["cwd"], ui["base_url"]), (["US-1-TC-001", "US-1-TC-003"], self.ui_repo, "https://web"))
+        self.assertEqual((api["ids"], api["cwd"], api["base_url"]), (["US-1-TC-004"], self.api_repo, "https://api"))
+        self.assertIn("Bash(mvn test:*)", ui["tools"])
+        for repo, subject in ((self.ui_repo, "US-1-TC-001, US-1-TC-003"), (self.api_repo, "US-1-TC-004")):
+            self.assertEqual(gitrepo.git(repo, "rev-parse", "--abbrev-ref", "HEAD").strip(), "qa-agents/us-1")
+            self.assertEqual(gitrepo.git(repo, "log", "-1", "--format=%s").strip(), f"Add automated tests for US-1: {subject}")
+            self.assertEqual(gitrepo.changed_files(repo), [])
+        report = (self.store.dir / "automation_report.md").read_text()
+        self.assertIn("| ui | fake | `qa-agents/us-1` | 2 | 2 | 0 | 0 |", report)
+        self.assertIn("`LoginApiTest.t004` | passed", report)
+        self.assertIn("US-1-TC-005: no automation project takes layer 'db'", report)
+        self.assertEqual(self.store.state["status"], "automation_done")
+
+    def test_only_one_project(self):
+        self.run_automate(only="api")
+        self.assertEqual([c["step"] for c in self.calls], ["07_api_scripts_b01"])
+        self.assertEqual(gitrepo.git(self.ui_repo, "rev-parse", "--abbrev-ref", "HEAD").strip(), "main")
+
+    def test_unknown_project_name(self):
+        with self.assertRaisesRegex(orchestrator.WorkflowError, "Projects: ui, api"):
+            self.run_automate(only="mobile")
 
     def test_needs_finished_design(self):
         cfg = base_cfg()
         store = RunStore.create(cfg["flow"]["runs_dir"], "US-1")
         with self.assertRaises(orchestrator.WorkflowError):
             Orchestrator(cfg, store).automate()
+
+
+class ProjectsConfigTest(unittest.TestCase):
+    def test_short_form_becomes_one_default_project(self):
+        from qa_flow.config import normalize_projects
+        self.assertEqual(normalize_projects({"project_dir": "/x", "framework": "restassured-java", "base_url": "u"}),
+                         {"default": {"project_dir": "/x", "framework": "restassured-java", "base_url": "u", "layers": ["api"]}})
+
+    def test_each_layer_belongs_to_one_project(self):
+        from qa_flow.config import ConfigError, normalize_projects
+        with self.assertRaisesRegex(ConfigError, "layer 'api' is in two"):
+            normalize_projects({"projects": {"a": {"project_dir": "/a", "framework": "playwright-ts"},
+                                             "b": {"project_dir": "/b", "framework": "restassured-java"}}})
+        with self.assertRaisesRegex(ConfigError, "unknown mobile"):
+            normalize_projects({"projects": {"a": {"project_dir": "/a", "layers": ["mobile"]}}})
 
 
 if __name__ == "__main__":

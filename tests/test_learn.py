@@ -44,7 +44,7 @@ class LearnFlowTest(unittest.TestCase):
         app_dir, auto_dir = temp_dir(), temp_dir()
         cfg = base_cfg()
         cfg["learn"]["app_dirs"] = [str(app_dir)]
-        cfg["automation"]["project_dir"] = str(auto_dir)
+        cfg["automation"]["projects"] = {"ui": {"project_dir": str(auto_dir), "framework": "selenium-java", "base_url": "", "layers": ["ui"]}}
         own_note = Path(cfg["inputs"]["knowledge_dir"]) / "my_notes.md"
         own_note.parent.mkdir(parents=True)
         own_note.write_text("my own notes")

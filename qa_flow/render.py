@@ -84,30 +84,36 @@ def profile_md(sections: list, notes: list) -> str:
     return "\n".join(head) + "\n" + "\n".join(sections) + _notes(notes)
 
 
-def automation_report_md(story: dict, branch: str, project: str, batches: list, notes: list) -> str:
-    tests = [t for b in batches for t in b.get("tests", [])]
-    runs = {r["test"]: r for b in batches for r in b.get("run_results", [])}
-    bugs = [x for b in batches for x in b.get("suspected_bugs") or []]
-    manual = [x for b in batches for x in b.get("not_automated") or []]
-    files = sorted({f for b in batches for f in b.get("changed_files", [])})
-    out = [f"# Automation Report - {story['id']}: {story['title']}", "",
-           f"Project: `{project}`  ", f"Branch: `{branch}` (one commit per batch)", "",
-           "## Summary",
-           f"- Automated tests: {len(tests)}",
-           f"- Passed on the last run: {sum(1 for r in runs.values() if r['status'] == 'passed')}",
-           f"- Suspected product bugs: {len(bugs)}",
-           f"- Not automated: {len(manual)}", "",
-           "## Tests", "| Test case | Test | Last run |", "|---|---|---|"]
-    for t in tests:
-        key = f"{t['class']}.{t['method']}"
-        out.append(f"| {t['test_id']} | `{key}` | {runs.get(key, {}).get('status', 'not run')} |")
-    if bugs:
-        out += ["", "## Suspected product bugs (verify manually before raising)"]
-        out += [f"- `{b.get('class')}.{b.get('method')}` ({b.get('test_id', '')}): {b['reason']}" for b in bugs]
-    if manual:
-        out += ["", "## Not automated"]
-        out += [f"- {m['test_id']}: {m['reason']}" for m in manual]
-    out += ["", "## Files changed", *[f"- `{f}`" for f in files]]
+def automation_report_md(story: dict, projects: list, unrouted: list, notes: list) -> str:
+    """One report for all automation projects of a story run (for example UI and API)."""
+    out = [f"# Automation Report - {story['id']}: {story['title']}", ""]
+    summary = ["## Summary", "| Project | Framework | Branch | Tests | Passed | Suspected bugs | Not automated |",
+               "|---|---|---|---|---|---|---|"]
+    details = []
+    for p in projects:
+        batches = p["batches"]
+        tests = [t for b in batches for t in b.get("tests", [])]
+        runs = {r["test"]: r for b in batches for r in b.get("run_results", [])}
+        bugs = [x for b in batches for x in b.get("suspected_bugs") or []]
+        manual = [x for b in batches for x in b.get("not_automated") or []]
+        files = sorted({f for b in batches for f in b.get("changed_files", [])})
+        passed = sum(1 for r in runs.values() if r["status"] == "passed")
+        summary.append(f"| {p['name']} | {p['framework']} | `{p['branch']}` | {len(tests)} | {passed} | {len(bugs)} | {len(manual)} |")
+        details += ["", f"## {p['name']} (`{p['project_dir']}`)", "", "| Test case | Test | Last run |", "|---|---|---|"]
+        for t in tests:
+            key = f"{t['class']}.{t['method']}"
+            details.append(f"| {t['test_id']} | `{key}` | {runs.get(key, {}).get('status', 'not run')} |")
+        if bugs:
+            details += ["", "### Suspected product bugs (verify manually before raising)"]
+            details += [f"- `{b.get('class')}.{b.get('method')}` ({b.get('test_id', '')}): {b['reason']}" for b in bugs]
+        if manual:
+            details += ["", "### Not automated"]
+            details += [f"- {m['test_id']}: {m['reason']}" for m in manual]
+        details += ["", "### Files changed", *[f"- `{f}`" for f in files]]
+    out += summary + details
+    if unrouted:
+        out += ["", "## Not sent to any project", "Add the layer to a project in `automation.projects` to automate these:"]
+        out += [f"- {u['test_id']}: {u['reason']}" for u in unrouted]
     return "\n".join(out) + "\n" + _notes(notes)
 
 

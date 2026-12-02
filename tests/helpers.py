@@ -29,7 +29,7 @@ def base_cfg(runs_dir: Path | None = None) -> dict:
         "project_context": "test product",
         "knowledge": "",
         "learn": {"app_dirs": [], "api_specs": [], "api_max_chars": 15000, "include_automation_project": True, "max_turns": 10, "review_max_turns": 5, "max_chars": 12000},
-        "automation": {"project_dir": "", "framework": "selenium-java", "base_url": "", "batch_size": 2, "max_turns": 10, "review_max_turns": 5, "command_timeout": 60, "branch_prefix": "qa-agents/"},
+        "automation": {"projects": {}, "base_url": "", "batch_size": 2, "max_turns": 10, "review_max_turns": 5, "command_timeout": 60, "branch_prefix": "qa-agents/"},
         "flow": {"max_review_rounds": 2, "on_review_limit": "stop", "max_fire_back": 1, "api_retries": 1, "cases_batch_size": 5, "automation_batch_size": 3,
                  "report_batch_size": 40, "runs_dir": str(runs_dir or temp_dir()), "strict_results": True},
     }

@@ -11,8 +11,10 @@ One run = one user story in workspace/stories/<STORY-ID>.md: paste the story tex
   python3 run.py design --story STORY-ID [--file F]  story analysis -> test plan -> test cases
   python3 run.py resume [--run ID | --story ID]      continue a stopped run from its last checkpoint
   python3 run.py approve [--run ID | --story ID]     accept the draft a paused review loop is waiting on, then continue
-  python3 run.py automate [--run ID | --story ID]    write and run automation code for the cases chosen
-                                                     in design, on a new branch of your automation project
+  python3 run.py automate [--run ID | --story ID] [--project NAME]
+                                                     write and run automation code for the cases chosen in
+                                                     design: UI cases in the UI project, API cases in the API
+                                                     project (automation.projects), each on a new branch
   python3 run.py report [--run ID | --story ID] [--results FILE]
                                                      results -> POT, bug reports, UAT summary, quality
   python3 run.py status [--run ID | --story ID]      show steps, review rounds, tokens and incidents
@@ -76,16 +78,20 @@ def cmd_check(cfg: dict) -> None:
         return f"{kind}, token found (not tested; run fetch to test it)"
     check("Tracker", tracker)
 
-    def automation():
-        auto = cfg["automation"]
-        if not auto.get("project_dir"):
-            return "none (optional: set automation.project_dir for run.py automate)"
-        fw = get_framework(auto["framework"])
-        branch = gitrepo.git(auto["project_dir"], "rev-parse", "--abbrev-ref", "HEAD").strip()
-        dirty = [f for f in gitrepo.changed_files(auto["project_dir"]) if not fw.is_generated(f)]
-        state = f"{len(dirty)} uncommitted change(s): commit them before automate" if dirty else "clean"
-        return f"{fw.name} project at {auto['project_dir']}, branch {branch}, {state}"
-    check("Automation project", automation)
+    def automation_project(name, project):
+        def check_it():
+            fw = get_framework(project["framework"])
+            folder = project["project_dir"]
+            branch = gitrepo.git(folder, "rev-parse", "--abbrev-ref", "HEAD").strip()
+            dirty = [f for f in gitrepo.changed_files(folder) if not fw.is_generated(f)]
+            state = f"{len(dirty)} uncommitted change(s): commit them before automate" if dirty else "clean"
+            return f"{fw.name} at {folder} (layers {', '.join(project['layers'])}), branch {branch}, {state}"
+        return check_it
+    projects = cfg["automation"]["projects"]
+    if not projects:
+        check("Automation projects", lambda: "none (optional: set automation.projects for run.py automate)")
+    for name, project in projects.items():
+        check(f"Automation project '{name}'", automation_project(name, project))
     check("Learn sources", lambda: ", ".join(cfg["learn"]["app_dirs"] + cfg["learn"]["api_specs"])
           or "none (optional: set learn.app_dirs and / or learn.api_specs)")
 
@@ -180,6 +186,7 @@ def main() -> int:
     parser.add_argument("--story", help="user story id, e.g. US-1234 (design: required; other commands: its latest run)")
     parser.add_argument("--file", help="design only: story text file; default: workspace/stories/<STORY-ID>.md")
     parser.add_argument("--run", help="run id (folder name in workspace/runs/); default: latest")
+    parser.add_argument("--project", help="automate only: one automation project by name (e.g. ui or api); default: all")
     parser.add_argument("--month", help="monthly only: YYYY-MM; default: the current month")
     parser.add_argument("--results", help="report only: results file; default: runs/<id>/results.csv")
     args = parser.parse_args()
@@ -239,7 +246,7 @@ def main() -> int:
         elif args.command == "report":
             orchestrator.report(args.results)
         elif args.command == "automate":
-            orchestrator.automate()
+            orchestrator.automate(args.project)
         else:  # resume / approve: continue whatever phase was running
             if store.state["phase"] == "learn":
                 orchestrator.learn()
