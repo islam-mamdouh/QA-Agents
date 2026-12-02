@@ -1,7 +1,7 @@
 """Loads workspace/config.md (a YAML block inside markdown) and fills ${ENV_VAR} values.
 
-No credentials are needed: agents run through the Claude Code login, user stories are pasted into
-files by hand (no tracker integration) and all deliverables are local Excel / markdown files.
+No credentials are needed in config.md: agents run through the Claude Code login, and tracker
+tokens (only needed for `run.py fetch`) come from environment variables or the git-ignored .env.
 """
 import os
 import re
@@ -110,6 +110,7 @@ def load_config() -> dict:
     cfg["automation"] = {**AUTOMATION_DEFAULTS, **(cfg.get("automation") or {})}
     if cfg["automation"]["project_dir"]:
         cfg["automation"]["project_dir"] = _in_folder(cfg["automation"]["project_dir"])
+    cfg["tracker"] = cfg.get("tracker") or {}
     cfg["test_environment"] = str(cfg.get("test_environment") or "QA environment").strip()
     cfg["project_context"] = (cfg.get("project_context") or "").strip()
     cfg["knowledge"] = load_knowledge(cfg["inputs"]["knowledge_dir"])
