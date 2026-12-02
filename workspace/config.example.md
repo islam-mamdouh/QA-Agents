@@ -51,7 +51,7 @@ tracker:
 # automation project, on a new git branch, then builds and runs it. Optional.
 automation:
   project_dir: ""               # e.g. /Users/me/work/shop-automation (a git repository, committed)
-  framework: selenium-java      # Selenium + Java + TestNG + Maven (see qa_flow/frameworks.py)
+  framework: selenium-java      # selenium-java (Selenium + Java + TestNG + Maven) | playwright-ts (Playwright + TypeScript)
   base_url: ""                  # the application under test, e.g. https://qa.example.com
   batch_size: 5                 # test cases per agent call
   max_turns: 60                 # tool turns the writer may use in one call

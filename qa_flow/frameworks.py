@@ -6,8 +6,10 @@ The automation step does not know any framework. It asks the adapter:
   - which commands the agent itself may run while it works,
   - where the JUnit XML results are written.
 
-To support a new framework (for example Playwright with TypeScript), add one Framework below.
+Supported: selenium-java (Selenium + Java + TestNG + Maven) and playwright-ts (Playwright + TypeScript).
+To support another framework, add one Framework below.
 """
+import os
 import shutil
 import subprocess
 import xml.etree.ElementTree as ET
@@ -21,25 +23,43 @@ class Framework:
     description: str                 # shown to the agent
     editable: tuple                  # path prefixes the agent may create or change
     compile_cmd: tuple               # build the test code; exit code 0 = it compiles
-    run_cmd: tuple                   # run tests; "{tests}" is replaced by the chosen test classes
-    test_separator: str              # how several test classes are joined in run_cmd
+    run_cmd: tuple                   # run tests; "{tests}" is replaced by the chosen tests (see test_separator)
+    test_separator: str              # joins several tests inside one argument; "" = one argument per test
     results_dir: str                 # JUnit XML reports written by run_cmd
     agent_commands: tuple = field(default=())   # command prefixes the agent may run itself
+    test_naming: str = "java_class"  # java_class: "com.shop.LoginTest" -> "LoginTest"; file: "tests/a.spec.ts" -> "a.spec.ts"
+    env: tuple = field(default=())   # extra environment variables for compile and run, as (name, value) pairs
+    agent_guide: str = ""            # framework-specific notes for the agent (what "class" and "method" mean)
+    generated: tuple = field(default=())   # build / report output folders: ignored by the checks, never committed
+
+    def normalize(self, test_class: str) -> str:
+        """The name used to match the agent's test with the JUnit report."""
+        if self.test_naming == "file":
+            return test_class.replace("\\", "/").rsplit("/", 1)[-1]
+        return test_class.rsplit(".", 1)[-1]
 
     def compile(self, project_dir: str, timeout: int) -> "CommandResult":
-        return run_command(list(self.compile_cmd), project_dir, timeout)
+        return run_command(list(self.compile_cmd), project_dir, timeout, dict(self.env))
 
     def run_tests(self, project_dir: str, test_classes: list, timeout: int) -> tuple:
         """Run the given test classes. Returns (CommandResult, list of TestResult)."""
         reports = Path(project_dir) / self.results_dir
         shutil.rmtree(reports, ignore_errors=True)   # never read results of an earlier run
-        tests = self.test_separator.join(sorted(set(test_classes)))
-        cmd = [part.replace("{tests}", tests) for part in self.run_cmd]
-        result = run_command(cmd, project_dir, timeout)
-        return result, read_junit_reports(reports)
+        tests = sorted(set(test_classes))
+        cmd = []
+        for part in self.run_cmd:
+            if part == "{tests}" and not self.test_separator:
+                cmd += tests
+            else:
+                cmd.append(part.replace("{tests}", self.test_separator.join(tests)))
+        result = run_command(cmd, project_dir, timeout, dict(self.env))
+        return result, read_junit_reports(reports, self.normalize)
 
     def is_editable(self, path: str) -> bool:
         return any(path == p.rstrip("/") or path.startswith(p) for p in self.editable)
+
+    def is_generated(self, path: str) -> bool:
+        return any(path == p.rstrip("/") or path.startswith(p) for p in self.generated)
 
 
 FRAMEWORKS = {
@@ -51,8 +71,27 @@ FRAMEWORKS = {
         run_cmd=("mvn", "-q", "-B", "test", "-Dtest={tests}", "-Dsurefire.failIfNoSpecifiedTests=false"),
         test_separator=",",
         results_dir="target/surefire-reports",
+        generated=("target/", "test-output/", "allure-results/", "logs/"),
         agent_commands=("mvn -q -B test-compile", "mvn -q -B test", "mvn -q test-compile", "mvn -q test",
                         "mvn test-compile", "mvn test"),
+        agent_guide="In your reply, `class` is the short test class name (no package) and `method` the test method name.",
+    ),
+    "playwright-ts": Framework(
+        name="playwright-ts",
+        description="Playwright Test with TypeScript (@playwright/test, playwright.config.ts).",
+        editable=("tests/", "e2e/", "pages/", "fixtures/", "test-data/"),
+        compile_cmd=("npx", "playwright", "test", "--list"),
+        run_cmd=("npx", "playwright", "test", "{tests}", "--reporter=line,junit"),
+        test_separator="",
+        results_dir="test-results-junit",
+        generated=("test-results/", "test-results-junit/", "playwright-report/", "blob-report/", "allure-results/"),
+        agent_commands=("npx playwright test",),
+        test_naming="file",
+        env=(("PLAYWRIGHT_JUNIT_OUTPUT_NAME", "test-results-junit/results.xml"),),
+        agent_guide=("In your reply, `class` is the spec file path from the project root (e.g. tests/login.spec.ts) "
+                     "and `method` the full test title as Playwright reports it: describe titles and the test "
+                     "title joined with ' › ' (e.g. 'Login › valid login'). Keep page objects in the project's "
+                     "existing folder. Run only your spec files, e.g. `npx playwright test tests/login.spec.ts`."),
     ),
 }
 
@@ -76,9 +115,10 @@ class CommandResult:
         return "\n".join(self.output.strip().splitlines()[-lines:])
 
 
-def run_command(cmd: list, cwd: str, timeout: int) -> CommandResult:
+def run_command(cmd: list, cwd: str, timeout: int, env: dict | None = None) -> CommandResult:
     try:
-        proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+        proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout,
+                              env={**os.environ, **env} if env else None)
     except FileNotFoundError:
         return CommandResult(127, f"Command not found: {cmd[0]}. Install it or add it to PATH.")
     except subprocess.TimeoutExpired:
@@ -88,7 +128,7 @@ def run_command(cmd: list, cwd: str, timeout: int) -> CommandResult:
 
 @dataclass
 class TestResult:
-    test_class: str     # short class name, e.g. LoginTest
+    test_class: str     # normalized class name, e.g. LoginTest or login.spec.ts
     method: str
     status: str         # passed | failed | skipped
     message: str = ""
@@ -98,7 +138,11 @@ class TestResult:
         return f"{self.test_class}.{self.method}"
 
 
-def read_junit_reports(folder: Path) -> list:
+def _java_class(name: str) -> str:
+    return name.rsplit(".", 1)[-1]
+
+
+def read_junit_reports(folder: Path, normalize=_java_class) -> list:
     """Read every JUnit XML report (Surefire, Playwright junit reporter, ...) in a folder."""
     results = []
     for xml in sorted(Path(folder).glob("*.xml")):
@@ -107,7 +151,7 @@ def read_junit_reports(folder: Path) -> list:
         except ET.ParseError:
             continue
         for case in root.iter("testcase"):
-            short = (case.get("classname") or "").rsplit(".", 1)[-1]
+            short = normalize(case.get("classname") or "")
             problem = case.find("failure")
             if problem is None:
                 problem = case.find("error")

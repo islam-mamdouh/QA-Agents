@@ -45,8 +45,16 @@ class FakeFramework:
     def __init__(self, compiles=True, results=None):
         self.compiles, self.results, self.runs = compiles, results or {}, []
 
+    agent_guide = "class = short class name"
+
     def is_editable(self, path):
         return get_framework("selenium-java").is_editable(path)
+
+    def is_generated(self, path):
+        return get_framework("selenium-java").is_generated(path)
+
+    def normalize(self, test_class):
+        return get_framework("selenium-java").normalize(test_class)
 
     def compile(self, project_dir, timeout):
         return CommandResult(0 if self.compiles else 1, "" if self.compiles else "LoginTest.java:[3] cannot find symbol")
@@ -78,6 +86,27 @@ class FrameworkTest(unittest.TestCase):
         self.assertTrue(fw.is_editable("src/test/java/com/shop/LoginTest.java"))
         self.assertFalse(fw.is_editable("pom.xml"))
         self.assertFalse(fw.is_editable("src/main/java/App.java"))
+
+    def test_playwright_names_tests_by_spec_file(self):
+        fw = get_framework("playwright-ts")
+        self.assertEqual(fw.normalize("tests/checkout/pay.spec.ts"), "pay.spec.ts")
+        self.assertTrue(fw.is_editable("tests/pay.spec.ts"))
+        self.assertFalse(fw.is_editable("playwright.config.ts"))
+        self.assertTrue(fw.is_generated("test-results/x/trace.zip"))
+        folder = temp_dir()
+        (folder / "results.xml").write_text(
+            '<testsuites><testsuite name="pay.spec.ts"><testcase name="Checkout › pay by card" classname="checkout/pay.spec.ts"/>'
+            '</testsuite></testsuites>')
+        self.assertEqual([r.key for r in read_junit_reports(folder, fw.normalize)], ["pay.spec.ts.Checkout › pay by card"])
+
+    def test_playwright_passes_each_spec_as_its_own_argument(self):
+        fw = get_framework("playwright-ts")
+        calls = []
+        with mock.patch("qa_flow.frameworks.run_command", lambda cmd, cwd, timeout, env=None: calls.append((cmd, env)) or CommandResult(0, "")):
+            fw.run_tests(str(temp_dir()), ["tests/b.spec.ts", "tests/a.spec.ts"], 60)
+        cmd, env = calls[0]
+        self.assertEqual(cmd[:5], ["npx", "playwright", "test", "tests/a.spec.ts", "tests/b.spec.ts"])
+        self.assertEqual(env["PLAYWRIGHT_JUNIT_OUTPUT_NAME"], "test-results-junit/results.xml")
 
     def test_unknown_framework(self):
         with self.assertRaises(ValueError):
@@ -128,6 +157,12 @@ class CheckScriptsTest(EnvTest):
     def test_every_case_needs_a_test_or_a_reason(self):
         with self.assertRaisesRegex(ValueError, "TC-3"):
             self.check(FakeFramework(), {"tests": self.REPLY["tests"], "not_automated": []})
+
+    def test_build_output_is_ignored(self):
+        Path(self.repo, "target", "surefire-reports").mkdir(parents=True)
+        Path(self.repo, "target", "surefire-reports", "TEST-x.xml").write_text("<testsuite/>")
+        fw = FakeFramework(results={("LoginTest", "validLogin"): ("passed", ""), ("LoginTest", "lockedUser"): ("passed", "")})
+        self.assertEqual(self.check(fw)["changed_files"], ["src/test/java/LoginTest.java"])
 
     def test_changes_outside_test_folder_are_refused(self):
         Path(self.repo, "pom.xml").write_text("<project>new dependency</project>")
