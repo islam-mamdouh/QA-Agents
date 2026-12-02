@@ -157,16 +157,22 @@ required field. You can edit the file and run `report` again; the report is rege
 ## Automation scripts
 
 `python3 run.py automate --story US-1234` turns the cases chosen for automation into real test code
-in **your own automation project** (`automation.project_dir` in `config.md`). Supported today:
-Selenium WebDriver + Java + TestNG + Maven (`framework: selenium-java`).
+in **your own automation project** (`automation.project_dir` in `config.md`). Supported frameworks:
+
+| `framework` | Stack | Agent may change | Build check | Test run |
+|---|---|---|---|---|
+| `selenium-java` | Selenium WebDriver + Java + TestNG + Maven | `src/test/` | `mvn test-compile` | `mvn test -Dtest=...` (Surefire reports) |
+| `playwright-ts` | Playwright Test + TypeScript | `tests/`, `e2e/`, `pages/`, `fixtures/`, `test-data/` | `npx playwright test --list` | `npx playwright test <specs>` (JUnit reporter) |
+
+Build and report output (`target/`, `test-results/`, ...) is ignored by the checks and never committed.
 
 ```
 Orchestrator ──► git: new branch qa-agents/<story-id> (your working tree must be clean)
             ──► per batch of cases:
-                  Writer (Opus, tools: read, write test files, mvn test-compile / mvn test)
+                  Writer (Opus, tools: read, write test files, the framework's build / test commands)
                     studies the project (base test, page objects, config, naming) and writes the tests
                   Fixed checks (run by the orchestrator, not the agent):
-                    every case has a test or a reason  ·  only src/test/ changed  ·  code compiles
+                    every case has a test or a reason  ·  only test folders changed  ·  code compiles
                     ·  the new tests run  ·  every failing test is reported as a suspected product bug
                   Reviewer (Sonnet, tools: read only) checks assertions, waits, reuse, conventions
                   Approved batch ──► git commit
@@ -179,8 +185,8 @@ Orchestrator ──► git: new branch qa-agents/<story-id> (your working tree m
   any command except the build and test commands of the framework.
 - Review the result like any pull request: `git -C <project_dir> log -p qa-agents/<story-id>`.
   To throw it away: switch back to your branch and delete `qa-agents/<story-id>`.
-- New framework: add one `Framework` entry in `qa_flow/frameworks.py` (editable folders, build and
-  run commands, JUnit XML report folder).
+- New framework: add one `Framework` entry in `qa_flow/frameworks.py` (editable and generated
+  folders, build and run commands, JUnit XML report folder, how tests are named).
 
 ## Monthly quality report
 

@@ -167,7 +167,7 @@ def check_scripts(fw, project_dir: str, ids: list, timeout: int):
         if any(not b.get("reason") for b in bugs.values()):
             raise ValueError("every suspected bug needs a 'reason' (what the product did wrong)")
 
-        changed = gitrepo.changed_files(project_dir)
+        changed = [f for f in gitrepo.changed_files(project_dir) if not fw.is_generated(f)]
         outside = [f for f in changed if not fw.is_editable(f)]
         if outside:
             raise ValueError(f"you changed files outside {', '.join(fw.editable)}: {', '.join(outside)}. "
@@ -184,19 +184,21 @@ def check_scripts(fw, project_dir: str, ids: list, timeout: int):
 
         run, results = fw.run_tests(project_dir, [t["class"] for t in tests], timeout)
         found = {r.key: r for r in results}
-        expected = [f"{t['class']}.{t['method']}" for t in tests]
-        not_run = [k for k in expected if k not in found]
+        match = lambda t: f"{fw.normalize(t['class'])}.{t['method']}"  # noqa: E731
+        bugs = {f"{fw.normalize(b.get('class') or '')}.{b.get('method')}": b for b in data.get("suspected_bugs") or []}
+        not_run = [f"{t['class']}.{t['method']}" for t in tests if match(t) not in found]
         if not_run:
+            names = ", ".join(sorted(found)) or "none"
             raise ValueError(f"these tests did not run: {', '.join(not_run)}. Check the class and method "
-                             f"names in your reply.\nRun output:\n{run.tail(30)}")
-        failed = [found[k] for k in expected if found[k].status == "failed" and k not in bugs]
+                             f"names in your reply. Tests in the report: {names}\nRun output:\n{run.tail(30)}")
+        failed = [found[match(t)] for t in tests if found[match(t)].status == "failed" and match(t) not in bugs]
         if failed:
             details = "\n".join(f"- {r.key}: {r.message}" for r in failed)
             raise ValueError("these tests failed:\n" + details + "\nIf the test code is wrong, fix it. "
                              "If the product does not behave as the expected result says, keep the test "
                              "and list it in 'suspected_bugs' with the reason.")
-        data.update(run_results=[{"test": k, "status": found[k].status, "message": found[k].message}
-                                 for k in expected], changed_files=changed)
+        data.update(run_results=[{"test": f"{t['class']}.{t['method']}", "status": found[match(t)].status,
+                                  "message": found[match(t)].message} for t in tests], changed_files=changed)
     return validate
 
 
@@ -503,7 +505,8 @@ class Orchestrator:
         for i, batch in enumerate(chunk(chosen, auto["batch_size"]), 1):
             ids = [c["id"] for c in batch]
             task = {"story": {"id": story["id"], "title": story["title"]},
-                    "framework": fw.description, "base_url": auto.get("base_url", ""),
+                    "framework": fw.description, "framework_notes": fw.agent_guide,
+                    "base_url": auto.get("base_url", ""),
                     "editable_folders": list(fw.editable), "commands_you_may_run": list(fw.agent_commands),
                     "test_cases": [{**{k: c[k] for k in fields if c.get(k)},
                                     "layer": decisions[c["id"]].get("layer"),
@@ -512,7 +515,7 @@ class Orchestrator:
             result = self._reviewed(key, "automation_scripts", "scripts", task,
                                     check_scripts(fw, project, ids, auto["command_timeout"]),
                                     writer_tools=writer, reviewer_tools=reviewer)
-            self._step(f"{key}_commit", lambda: self._commit(project, story, ids))
+            self._step(f"{key}_commit", lambda: self._commit(fw, project, story, ids))
             batches.append(result)
 
         self.store.save("automation_scripts", batches)
@@ -526,10 +529,12 @@ class Orchestrator:
               f"\n  Review the code with: git -C {project} log -p {branch}")
 
     @staticmethod
-    def _commit(project: str, story: dict, ids: list) -> str:
-        if not gitrepo.changed_files(project):
+    def _commit(fw, project: str, story: dict, ids: list) -> str:
+        """Commit only the test code the agent wrote; build and report output is left alone."""
+        files = [f for f in gitrepo.changed_files(project) if fw.is_editable(f) and not fw.is_generated(f)]
+        if not files:
             return ""
-        gitrepo.git(project, "add", "-A")
+        gitrepo.git(project, "add", "-A", "--", *files)
         gitrepo.git(project, "commit", "-q", "-m", f"Add automated tests for {story['id']}: {', '.join(ids)}")
         return gitrepo.git(project, "rev-parse", "HEAD").strip()
 

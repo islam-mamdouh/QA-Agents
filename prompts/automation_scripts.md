@@ -7,6 +7,7 @@ build and test commands listed in `commands_you_may_run`. Nothing else can be ru
 ## Input
 - `story`: id and title.
 - `framework`: the kind of project (for example Selenium WebDriver with Java, TestNG and Maven).
+- `framework_notes`: what `class` and `method` mean for this framework, and how to run only your tests.
 - `base_url`: the application under test (it may also be configured inside the project).
 - `editable_folders`: the only folders you may change. Never change anything else
   (no build files, no dependencies, no CI files, no application code).
@@ -44,5 +45,5 @@ When the code is written and runs, return ONLY one JSON object, no text around i
  "suspected_bugs":[{"test_id":"US-1-TC-004","class":"LeaveRequestTest","method":"rejectWhenBalanceExceeded","reason":"request was accepted although days exceed the balance"}],
  "not_automated":[{"test_id":"US-1-TC-007","reason":""}],
  "notes":"short notes for the reviewer: new page objects, assumptions, locators to confirm"}
-`class` is the short class name (no package). Every input test case appears once, in `tests` or
-in `not_automated`.
+Name `class` and `method` as `framework_notes` says. Every input test case appears once, in
+`tests` or in `not_automated`.
