@@ -1,9 +1,9 @@
 # QA Agents — configuration
 
 Copy this file to `config.md` in the same folder and edit the YAML block below.
-`config.md` is git-ignored. No credentials are needed and none may be written here:
-agents run through your Claude Code login, user stories are pasted by hand (no tracker
-integration) and all deliverables are local files.
+`config.md` is git-ignored. No credentials may be written here: agents run through your Claude
+Code login, and the tracker token for `run.py fetch` goes in the git-ignored `.env` file
+(`JIRA_EMAIL` + `JIRA_API_TOKEN`, or `AZURE_DEVOPS_PAT`).
 
 Relative paths are relative to this folder (`workspace/`).
 
@@ -23,6 +23,19 @@ inputs:
   stories_dir: stories          # one file per user story: stories/<STORY-ID>.md
   knowledge_dir: knowledge      # *.md system knowledge given to every agent (git-ignored, keep it short)
   story_max_chars: 30000        # longer story text is trimmed (an incident is logged)
+
+# Optional: read stories with `python3 run.py fetch --story <ID>` (read only, nothing is written back).
+# Leave `type` empty to paste stories by hand.
+tracker:
+  type: ""                      # jira | azure_devops | "" (paste by hand)
+  # Jira
+  base_url: ""                  # e.g. https://your-team.atlassian.net
+  deployment: cloud             # cloud (JIRA_EMAIL + JIRA_API_TOKEN) | server (JIRA_API_TOKEN as Bearer)
+  acceptance_criteria_field: "" # custom field id if your Jira has one, e.g. customfield_10035
+  # Azure DevOps (base_url defaults to https://dev.azure.com)
+  organization: ""
+  project: ""
+  include_comments: true
 
 # Automation scripts (`python3 run.py automate`): the agent writes test code into your own
 # automation project, on a new git branch, then builds and runs it. Optional.

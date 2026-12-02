@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """QA agents - manual testing workflow driven by user stories - command line.
 
-One run = one user story. Paste the story text (from Jira, Azure DevOps or any tool) into
-workspace/stories/<STORY-ID>.md first; there is no tracker integration.
+One run = one user story in workspace/stories/<STORY-ID>.md: paste the story text into it, or let
+`fetch` read it from Jira or Azure DevOps (read only; nothing is written back to the tracker).
 
   python3 run.py check                               test config and the Claude Code login
+  python3 run.py fetch --story STORY-ID              read the story from Jira / Azure DevOps into stories/
   python3 run.py design --story STORY-ID [--file F]  story analysis -> test plan -> test cases
   python3 run.py resume [--run ID | --story ID]      continue a stopped run from its last checkpoint
   python3 run.py approve [--run ID | --story ID]     accept the draft a paused review loop is waiting on, then continue
@@ -28,6 +29,7 @@ from qa_flow.intake import IntakeError, story_path
 from qa_flow.llm import LLM
 from qa_flow.orchestrator import ApprovalNeeded, Orchestrator, WorkflowError
 from qa_flow.store import RunStore
+from qa_flow.trackers import TrackerError, fetch_story, story_markdown
 
 
 def cmd_check(cfg: dict) -> None:
@@ -54,6 +56,25 @@ def cmd_check(cfg: dict) -> None:
     check("Stories folder", stories)
     check("System knowledge", lambda: f"{len(cfg['knowledge'])} characters loaded from {cfg['inputs']['knowledge_dir']}"
           if cfg["knowledge"] else "none (optional: add *.md files to the knowledge folder)")
+
+
+def cmd_fetch(cfg: dict, story_id: str | None) -> int:
+    if not story_id:
+        print("fetch needs --story, e.g. python3 run.py fetch --story SHOP-123")
+        return 2
+    try:
+        path = story_path(cfg["inputs"]["stories_dir"], story_id)
+        story = fetch_story(cfg["tracker"], story_id)
+    except (IntakeError, TrackerError) as error:
+        print(error)
+        return 2
+    path.parent.mkdir(parents=True, exist_ok=True)
+    existed = path.exists()
+    path.write_text(story_markdown(story), encoding="utf-8")
+    print(f"{'Updated' if existed else 'Saved'} {path}: {story['title']}"
+          f"\nCheck it, add anything missing (business rules from chat or meetings), then run:"
+          f"\n  python3 run.py design --story {story_id}")
+    return 0
 
 
 def cmd_status(store: RunStore) -> None:
@@ -88,7 +109,7 @@ def cmd_monthly(cfg: dict, month: str | None) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=["check", "design", "resume", "approve", "automate", "report", "status", "monthly"])
+    parser.add_argument("command", choices=["check", "fetch", "design", "resume", "approve", "automate", "report", "status", "monthly"])
     parser.add_argument("--story", help="user story id, e.g. US-1234 (design: required; other commands: its latest run)")
     parser.add_argument("--file", help="design only: story text file; default: workspace/stories/<STORY-ID>.md")
     parser.add_argument("--run", help="run id (folder name in workspace/runs/); default: latest")
@@ -107,6 +128,9 @@ def main() -> int:
         return 0
     if args.command == "monthly":
         return cmd_monthly(cfg, args.month)
+
+    if args.command == "fetch":
+        return cmd_fetch(cfg, args.story)
 
     runs_dir = cfg["flow"]["runs_dir"]
     try:

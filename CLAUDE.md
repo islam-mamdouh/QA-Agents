@@ -6,9 +6,11 @@ The product under test is described in `workspace/config.md` (`project_context`)
 `workspace/knowledge/*.md`; settings, story files and runs also live in `workspace/`.
 
 ## Hard rules
-- No tracker integration. Never add Jira, Azure DevOps or other tracker API calls, connectors or
-  automated sync. User stories are pasted by hand into `workspace/stories/<STORY-ID>.md`; test
-  cases, bugs and evidence are entered into the tracker by hand from the generated files.
+- Tracker access is read only. `python3 run.py fetch` reads a story from Jira or Azure DevOps
+  into `workspace/stories/<STORY-ID>.md` (qa_flow/trackers.py). Never add code that writes to a
+  tracker (issues, comments, test cases, status changes); test cases, bugs and evidence are
+  entered into the tracker by hand from the generated files. Tracker tokens come only from
+  environment variables / `.env`, never from config.md, code or logs.
 - Keep the code and prompts business-neutral: product-specific knowledge belongs only in
   `workspace/config.md` and `workspace/knowledge/`, never in code, prompts or templates.
 - Never store passwords or credentials in code, config, docs, prompts, test cases or outputs;

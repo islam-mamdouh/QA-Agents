@@ -3,7 +3,7 @@
 A multi-agent manual-testing workflow that works for any business or product. One run = one
 **user story**:
 
-1. you paste the user story text into a file (no integration with Jira, Azure DevOps or any tracker);
+1. you paste the user story text into a file, or `fetch` reads it from Jira or Azure DevOps (read only);
 2. the agents analyse the story, write a test plan and test cases in an Excel file you enter or
    import into your test management tool, then pick the cases worth automating and write them
    as Gherkin (Given / When / Then) automation scenarios;
@@ -48,8 +48,9 @@ internal process audit (ISO 19011).
 
 ## Rules this tool follows
 
-- No tracker integration: stories are pasted into files by hand, and test cases, bugs and evidence
-  are entered into the tracker by hand from the generated files.
+- Tracker access is read only: `fetch` reads a story from Jira or Azure DevOps; nothing is ever
+  written back. Test cases, bugs and evidence are entered into the tracker by hand from the
+  generated files. Tracker tokens live only in the git-ignored `.env` file.
 - Deliverables are in English. Unclear business rules become questions for the BA / product owner,
   the dev team or the documentation, never guesses.
 - No credentials anywhere (config, docs, test cases, bug reports). Accounts are named by role,
@@ -69,6 +70,9 @@ cp workspace/config.example.md workspace/config.md   # then describe your produc
 python3 run.py check     # tests the config, the Claude Code login and the stories folder
 ```
 
+To read stories from Jira or Azure DevOps: set `tracker` in `workspace/config.md`, then
+`cp .env.example .env` and add your token there (read-only scope is enough).
+
 Optional but recommended: put short system-knowledge notes (screens, APIs, DB tables and status
 codes) in `workspace/knowledge/*.md`. Every agent reads them.
 
@@ -86,6 +90,7 @@ workspace/
 
 | Command | What it does |
 |---------|--------------|
+| `python3 run.py fetch --story SHOP-12` | Reads the story from Jira or Azure DevOps (`tracker` in `config.md`) into `stories/SHOP-12.md` |
 | `python3 run.py design --story US-1234` | New run for `stories/US-1234.md`: story analysis, test plan, test cases, automation scenarios |
 | `python3 run.py design --story US-1234 --file path/to/story.md` | Same, reading the story from another file |
 | `python3 run.py automate --story US-1234` | Writes automation code for the cases chosen in design, in your automation project, on a new branch; builds and runs it |
@@ -255,4 +260,4 @@ python3 -m unittest discover -s tests -t .
 
 Covers configuration, story intake, automation scenarios (validator and Gherkin), results checks, risk, KPIs, Pareto, traceability, Excel output,
 monthly report, Claude Code calls (mocked) and a full user-story design-to-report run with fake
-agents. No network, Claude login or tracker access is needed.
+agents, and Jira / Azure DevOps intake with mocked HTTP. No network, Claude login or tracker access is needed.

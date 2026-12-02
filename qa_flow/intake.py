@@ -1,8 +1,8 @@
 """Step 1 - user story intake. Plain Python, no LLM, no tracker access.
 
-There is no integration with Jira, Azure DevOps or any other tracker: you copy the user story
-text by hand into workspace/stories/<STORY-ID>.md (description, acceptance criteria, business
-rules, attachment notes, comments).
+The story file workspace/stories/<STORY-ID>.md is either pasted by hand (description, acceptance
+criteria, business rules, attachment notes, comments) or written by `run.py fetch` from Jira or
+Azure DevOps (see trackers.py). Both look the same to the rest of the workflow.
 The first markdown heading or first line is used as the story title.
 """
 import re
