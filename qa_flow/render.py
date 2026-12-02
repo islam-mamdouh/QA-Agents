@@ -47,6 +47,33 @@ def approval_md(step: str, rounds: int, issues: list) -> str:
         "  `python3 run.py resume --run <run-id>`", ""])
 
 
+def automation_report_md(story: dict, branch: str, project: str, batches: list, notes: list) -> str:
+    tests = [t for b in batches for t in b.get("tests", [])]
+    runs = {r["test"]: r for b in batches for r in b.get("run_results", [])}
+    bugs = [x for b in batches for x in b.get("suspected_bugs") or []]
+    manual = [x for b in batches for x in b.get("not_automated") or []]
+    files = sorted({f for b in batches for f in b.get("changed_files", [])})
+    out = [f"# Automation Report - {story['id']}: {story['title']}", "",
+           f"Project: `{project}`  ", f"Branch: `{branch}` (one commit per batch)", "",
+           "## Summary",
+           f"- Automated tests: {len(tests)}",
+           f"- Passed on the last run: {sum(1 for r in runs.values() if r['status'] == 'passed')}",
+           f"- Suspected product bugs: {len(bugs)}",
+           f"- Not automated: {len(manual)}", "",
+           "## Tests", "| Test case | Test | Last run |", "|---|---|---|"]
+    for t in tests:
+        key = f"{t['class']}.{t['method']}"
+        out.append(f"| {t['test_id']} | `{key}` | {runs.get(key, {}).get('status', 'not run')} |")
+    if bugs:
+        out += ["", "## Suspected product bugs (verify manually before raising)"]
+        out += [f"- `{b.get('class')}.{b.get('method')}` ({b.get('test_id', '')}): {b['reason']}" for b in bugs]
+    if manual:
+        out += ["", "## Not automated"]
+        out += [f"- {m['test_id']}: {m['reason']}" for m in manual]
+    out += ["", "## Files changed", *[f"- `{f}`" for f in files]]
+    return "\n".join(out) + "\n" + _notes(notes)
+
+
 def story_analysis_md(story: dict, analysis: dict, requirements: list, gaps: list, notes: list) -> str:
     out = [f"# Story Analysis - {story['id']}: {story['title']}", "",
            "## Summary", analysis.get("summary", ""), "",

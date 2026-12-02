@@ -88,6 +88,7 @@ workspace/
 |---------|--------------|
 | `python3 run.py design --story US-1234` | New run for `stories/US-1234.md`: story analysis, test plan, test cases, automation scenarios |
 | `python3 run.py design --story US-1234 --file path/to/story.md` | Same, reading the story from another file |
+| `python3 run.py automate --story US-1234` | Writes automation code for the cases chosen in design, in your automation project, on a new branch; builds and runs it |
 | `python3 run.py report --story US-1234` | Reads your `results.csv` and writes POT, bug reports, UAT summary, quality report |
 | `python3 run.py resume --story US-1234` | Continues a stopped or failed run from its last checkpoint (on a paused review loop: gives the author more rounds) |
 | `python3 run.py approve --story US-1234` | Accepts the draft a paused review loop is waiting on, then continues |
@@ -139,6 +140,34 @@ required field. You can edit the file and run `report` again; the report is rege
 - `uat_summary.md` - one page for the UAT / review meeting: what changed, how it was tested,
   results, exit criteria, open bugs, open questions, recommendation.
 - `quality.md` - KPIs, Pareto by module and root cause, severity, traceability matrix.
+
+## Automation scripts
+
+`python3 run.py automate --story US-1234` turns the cases chosen for automation into real test code
+in **your own automation project** (`automation.project_dir` in `config.md`). Supported today:
+Selenium WebDriver + Java + TestNG + Maven (`framework: selenium-java`).
+
+```
+Orchestrator ──► git: new branch qa-agents/<story-id> (your working tree must be clean)
+            ──► per batch of cases:
+                  Writer (Opus, tools: read, write test files, mvn test-compile / mvn test)
+                    studies the project (base test, page objects, config, naming) and writes the tests
+                  Fixed checks (run by the orchestrator, not the agent):
+                    every case has a test or a reason  ·  only src/test/ changed  ·  code compiles
+                    ·  the new tests run  ·  every failing test is reported as a suspected product bug
+                  Reviewer (Sonnet, tools: read only) checks assertions, waits, reuse, conventions
+                  Approved batch ──► git commit
+            ──► automation_report.md: tests, last run, suspected bugs, cases not automated, files
+```
+
+- A failing test is never hidden: the agent either fixes its code or keeps the test and reports
+  a **suspected bug** with the reason. Verify suspected bugs manually before raising them.
+- The agent cannot change your build file, dependencies, CI or application code, and cannot run
+  any command except the build and test commands of the framework.
+- Review the result like any pull request: `git -C <project_dir> log -p qa-agents/<story-id>`.
+  To throw it away: switch back to your branch and delete `qa-agents/<story-id>`.
+- New framework: add one `Framework` entry in `qa_flow/frameworks.py` (editable folders, build and
+  run commands, JUnit XML report folder).
 
 ## Monthly quality report
 
@@ -205,6 +234,8 @@ workspace/runs/<YYYYMMDD-HHMMSS>-<STORY-ID>/
 | What a reviewer checks | `prompts/review_<stage>.md` (shared rules: `reviewer_base.md`) |
 | Models, batch sizes, rounds, retries | `workspace/config.md` |
 | Step order / flow and validators | `qa_flow/orchestrator.py` |
+| How the automation agent writes and fixes code | `prompts/automation_scripts.md`, `prompts/review_scripts.md` |
+| Supported automation frameworks (build / run commands) | `qa_flow/frameworks.py` |
 | Excel columns and style | `qa_flow/excel.py` |
 | Markdown and Gherkin outputs (analysis, bug reports, UAT summary, .feature) | `qa_flow/render.py` |
 | Results columns, root causes, bug statuses | `qa_flow/results.py` |

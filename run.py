@@ -8,6 +8,8 @@ workspace/stories/<STORY-ID>.md first; there is no tracker integration.
   python3 run.py design --story STORY-ID [--file F]  story analysis -> test plan -> test cases
   python3 run.py resume [--run ID | --story ID]      continue a stopped run from its last checkpoint
   python3 run.py approve [--run ID | --story ID]     accept the draft a paused review loop is waiting on, then continue
+  python3 run.py automate [--run ID | --story ID]    write and run automation code for the cases chosen
+                                                     in design, on a new branch of your automation project
   python3 run.py report [--run ID | --story ID] [--results FILE]
                                                      results -> POT, bug reports, UAT summary, quality
   python3 run.py status [--run ID | --story ID]      show steps, review rounds, tokens and incidents
@@ -86,7 +88,7 @@ def cmd_monthly(cfg: dict, month: str | None) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=["check", "design", "resume", "approve", "report", "status", "monthly"])
+    parser.add_argument("command", choices=["check", "design", "resume", "approve", "automate", "report", "status", "monthly"])
     parser.add_argument("--story", help="user story id, e.g. US-1234 (design: required; other commands: its latest run)")
     parser.add_argument("--file", help="design only: story text file; default: workspace/stories/<STORY-ID>.md")
     parser.add_argument("--run", help="run id (folder name in workspace/runs/); default: latest")
@@ -141,8 +143,12 @@ def main() -> int:
             orchestrator.design(args.story, args.file)
         elif args.command == "report":
             orchestrator.report(args.results)
+        elif args.command == "automate":
+            orchestrator.automate()
         else:  # resume / approve: continue whatever phase was running
-            if store.state["phase"] == "report":
+            if store.state["phase"] == "automate":
+                orchestrator.automate()
+            elif store.state["phase"] == "report":
                 orchestrator.report(store.state.get("results_file"))
             elif store.state["status"] == "waiting_for_results":
                 print("Design is finished. Run the test cases, fill in results.csv, then run: "

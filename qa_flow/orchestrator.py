@@ -19,9 +19,11 @@ from pathlib import Path
 
 from . import render
 from .agents import Agents
+from . import gitrepo
+from .frameworks import get_framework
 from .excel import AUTOMATION_COLUMNS, POT_COLUMNS, TEST_CASE_COLUMNS, automation_row, simple_columns, rows_from_lists, test_case_row, write_workbook
 from .intake import story_path, read_story
-from .llm import LLM
+from .llm import LLM, code_writer, read_only
 from .quality import compute_quality
 from .results import STATUS_ORDER, read_results, write_template
 from .risk import check_risk, rate
@@ -138,6 +140,66 @@ def check_automation(ids: list):
     return validate
 
 
+def check_scripts(fw, project_dir: str, ids: list, timeout: int):
+    """Fixed checks for the automation-scripts agent, run by the orchestrator (not by the agent).
+
+    1. every test case is either automated (tests) or explained (not_automated);
+    2. only files in the framework's editable folders were changed;
+    3. the code compiles;
+    4. the new tests run, and every failing test is reported by the agent as a suspected product bug.
+    On success the run results and the changed files are added to the reply, so the reviewer
+    and the report see them.
+    """
+    def validate(data: dict) -> None:
+        tests, skipped = data.get("tests"), data.get("not_automated") or []
+        if not isinstance(tests, list) or not isinstance(skipped, list):
+            raise ValueError("'tests' and 'not_automated' must be lists")
+        covered = {t.get("test_id") for t in tests + skipped if isinstance(t, dict)}
+        missing = [i for i in ids if i not in covered]
+        if missing:
+            raise ValueError(f"no test and no not_automated reason for: {', '.join(missing)}")
+        for t in tests:
+            if not t.get("class") or not t.get("method"):
+                raise ValueError(f"test of '{t.get('test_id')}' needs 'class' (short class name) and 'method'")
+        if any(not s.get("reason") for s in skipped):
+            raise ValueError("every not_automated item needs a 'reason'")
+        bugs = {f"{b.get('class')}.{b.get('method')}": b for b in data.get("suspected_bugs") or []}
+        if any(not b.get("reason") for b in bugs.values()):
+            raise ValueError("every suspected bug needs a 'reason' (what the product did wrong)")
+
+        changed = gitrepo.changed_files(project_dir)
+        outside = [f for f in changed if not fw.is_editable(f)]
+        if outside:
+            raise ValueError(f"you changed files outside {', '.join(fw.editable)}: {', '.join(outside)}. "
+                             "Undo those changes; only test code may be changed.")
+        if tests and not changed:
+            raise ValueError("no files were written. Write the test code into the project, then reply.")
+
+        built = fw.compile(project_dir, timeout)
+        if not built.ok:
+            raise ValueError(f"the test code does not compile:\n{built.tail()}")
+        if not tests:
+            data.update(run_results=[], changed_files=changed)
+            return
+
+        run, results = fw.run_tests(project_dir, [t["class"] for t in tests], timeout)
+        found = {r.key: r for r in results}
+        expected = [f"{t['class']}.{t['method']}" for t in tests]
+        not_run = [k for k in expected if k not in found]
+        if not_run:
+            raise ValueError(f"these tests did not run: {', '.join(not_run)}. Check the class and method "
+                             f"names in your reply.\nRun output:\n{run.tail(30)}")
+        failed = [found[k] for k in expected if found[k].status == "failed" and k not in bugs]
+        if failed:
+            details = "\n".join(f"- {r.key}: {r.message}" for r in failed)
+            raise ValueError("these tests failed:\n" + details + "\nIf the test code is wrong, fix it. "
+                             "If the product does not behave as the expected result says, keep the test "
+                             "and list it in 'suspected_bugs' with the reason.")
+        data.update(run_results=[{"test": k, "status": found[k].status, "message": found[k].message}
+                                 for k in expected], changed_files=changed)
+    return validate
+
+
 def requirements_with_regression(analysis: dict) -> list:
     """Story requirements (with calculated risk) plus one pseudo requirement for the regression areas."""
     reqs = [{**r, "risk": {**rate(r["risk_impact"], r["risk_likelihood"]), "reason": r.get("risk_reason", "")}}
@@ -169,7 +231,8 @@ class Orchestrator:
         self.store.update_step(key, status="done")
         return result
 
-    def _reviewed(self, key: str, role: str, stage: str, task_input, validate):
+    def _reviewed(self, key: str, role: str, stage: str, task_input, validate,
+                  writer_tools=None, reviewer_tools=None):
         """Author (Opus) writes -> reviewer (Sonnet) checks -> orchestrator decides.
 
         The orchestrator approves a draft only when the validator passed (checked inside
@@ -205,13 +268,13 @@ class Orchestrator:
                 rnd += 1
                 print(f"-> {key}: {role} round {rnd}")
                 draft = self.agents.write(role, task_input, key, previous=draft if phase == "revise" else None,
-                                          issues=issues, validate=validate)
+                                          issues=issues, validate=validate, toolset=writer_tools)
                 self.store.save(f"{key}.draft", draft)
                 phase = "review"
                 self.store.update_step(key, status="running", round=rnd, phase=phase, max_rounds=max_rounds)
 
             print(f"-> {key}: review round {rnd}")
-            review = self.agents.review(stage, task_input, draft, key, previous_issues=issues)
+            review = self.agents.review(stage, task_input, draft, key, previous_issues=issues, toolset=reviewer_tools)
             issues = review["issues"]
             majors = self._majors(issues)
             if not majors:
@@ -347,6 +410,69 @@ class Orchestrator:
             decisions.update({d["test_id"]: d for d in result["decisions"] if d.get("test_id") in ids})
         self.store.save("automation", decisions)
         return decisions
+
+    # ---- automation phase -----------------------------------------------------
+    def automate(self) -> None:
+        """Write automation code for the cases chosen in design, in your automation project.
+
+        The agent works on its own git branch, in batches. Each batch: the agent writes the code
+        (it may read the project, write test files and run the build and test commands), the
+        orchestrator runs the fixed checks (check_scripts), the reviewer reads the changes, and
+        the approved batch is committed.
+        """
+        cases, decisions = self.store.load("test_cases"), self.store.load("automation")
+        if cases is None or decisions is None:
+            raise WorkflowError("This run has no automation decisions yet. Finish the design phase first (resume).")
+        auto = self.cfg["automation"]
+        if not auto.get("project_dir"):
+            raise WorkflowError("Set automation.project_dir in workspace/config.md (your automation project).")
+        fw, project = get_framework(auto["framework"]), auto["project_dir"]
+        story = self.store.load("01_story")
+        self.store.set(phase="automate", status="running")
+
+        branch = self._step("07_branch", lambda: gitrepo.prepare_branch(
+            project, f"{auto['branch_prefix']}{story['id'].lower()}"))
+        gitrepo.prepare_branch(project, branch)   # on resume: make sure we are still on it
+
+        chosen = [c for c in cases if decisions.get(c["id"], {}).get("automate") == "yes"]
+        if not chosen:
+            print("No test case was chosen for automation in this run.")
+        fields = ("id", "summary", "preconditions", "steps", "test_data", "expected_result")
+        writer = code_writer(project, list(fw.agent_commands), max_turns=auto["max_turns"])
+        reviewer = read_only(project, max_turns=auto["review_max_turns"])
+        batches = []
+        for i, batch in enumerate(chunk(chosen, auto["batch_size"]), 1):
+            ids = [c["id"] for c in batch]
+            task = {"story": {"id": story["id"], "title": story["title"]},
+                    "framework": fw.description, "base_url": auto.get("base_url", ""),
+                    "editable_folders": list(fw.editable), "commands_you_may_run": list(fw.agent_commands),
+                    "test_cases": [{**{k: c[k] for k in fields if c.get(k)},
+                                    "layer": decisions[c["id"]].get("layer"),
+                                    "scenario": decisions[c["id"]].get("scenario")} for c in batch]}
+            key = f"07_scripts_b{i:02d}"
+            result = self._reviewed(key, "automation_scripts", "scripts", task,
+                                    check_scripts(fw, project, ids, auto["command_timeout"]),
+                                    writer_tools=writer, reviewer_tools=reviewer)
+            self._step(f"{key}_commit", lambda: self._commit(project, story, ids))
+            batches.append(result)
+
+        self.store.save("automation_scripts", batches)
+        self.store.write_text("automation_report.md",
+                              render.automation_report_md(story, branch, project, batches, self._notes("07_scripts")))
+        self.store.set(status="automation_done", current_step=None)
+        tests = sum(len(b["tests"]) for b in batches)
+        bugs = sum(len(b.get("suspected_bugs") or []) for b in batches)
+        print(f"\nDone: {tests} automated test(s) on branch '{branch}' in {project}, {bugs} suspected bug(s)."
+              f"\n  Report: {self.store.dir / 'automation_report.md'}"
+              f"\n  Review the code with: git -C {project} log -p {branch}")
+
+    @staticmethod
+    def _commit(project: str, story: dict, ids: list) -> str:
+        if not gitrepo.changed_files(project):
+            return ""
+        gitrepo.git(project, "add", "-A")
+        gitrepo.git(project, "commit", "-q", "-m", f"Add automated tests for {story['id']}: {', '.join(ids)}")
+        return gitrepo.git(project, "rev-parse", "HEAD").strip()
 
     # ---- report phase ------------------------------------------------------
     def report(self, results_path: str | None = None) -> None:

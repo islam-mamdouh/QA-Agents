@@ -36,6 +36,10 @@ The product under test is described in `workspace/config.md` (`project_context`)
   BA/dev team, enter `test_cases.xlsx` into the test management tool, run the cases and fill
   `results.csv` (evidence for every executed case; actual_result, bug_id and root_cause for every Fail).
   Run `report` only when the user says the results are ready.
+- Automation code: `python3 run.py automate --story <STORY-ID>` (needs `automation.project_dir`
+  in config.md and a clean git working tree there). It can take a long time; run it in the
+  background. Never merge or delete the `qa-agents/<story-id>` branch for the user; tell them to
+  review it and to verify every suspected bug in `automation_report.md` manually.
 - Monthly report: `python3 run.py monthly [--month YYYY-MM]`. Defects found after release go in
   `workspace/escaped_defects.csv` with a root cause and a 5 Whys analysis.
 

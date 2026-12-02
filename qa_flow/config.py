@@ -30,6 +30,18 @@ INPUT_DEFAULTS = {
 }
 
 
+AUTOMATION_DEFAULTS = {
+    "project_dir": "",               # your automation project (a git repository)
+    "framework": "selenium-java",    # see qa_flow/frameworks.py
+    "base_url": "",                  # the application under test
+    "batch_size": 5,                 # test cases per agent call
+    "max_turns": 60,                 # tool turns for the writer in one call
+    "review_max_turns": 25,          # tool turns for the reviewer in one call
+    "command_timeout": 1800,         # seconds for one build or test run
+    "branch_prefix": "qa-agents/",   # the agent works on <prefix><story-id>
+}
+
+
 class ConfigError(Exception):
     pass
 
@@ -95,6 +107,9 @@ def load_config() -> dict:
     cfg["inputs"] = {**INPUT_DEFAULTS, **(cfg.get("inputs") or {})}
     for key in ("stories_dir", "knowledge_dir"):
         cfg["inputs"][key] = _in_folder(cfg["inputs"][key])
+    cfg["automation"] = {**AUTOMATION_DEFAULTS, **(cfg.get("automation") or {})}
+    if cfg["automation"]["project_dir"]:
+        cfg["automation"]["project_dir"] = _in_folder(cfg["automation"]["project_dir"])
     cfg["test_environment"] = str(cfg.get("test_environment") or "QA environment").strip()
     cfg["project_context"] = (cfg.get("project_context") or "").strip()
     cfg["knowledge"] = load_knowledge(cfg["inputs"]["knowledge_dir"])
